@@ -4,10 +4,12 @@ import json
 import logging
 import logging.handlers
 import os
+import secrets
 import shutil
 import signal
 import socket
 import stat
+import string
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,9 +27,11 @@ sys.path.insert(0, str(ROOT))
 from starlette.testclient import TestClient  # noqa: E402
 
 import server  # noqa: E402
-from duet_mailbox import PROTOCOL_VERSION, config, protocol, sessions  # noqa: E402
+from duet_mailbox import PROTOCOL_VERSION, config, protocol, redact, sessions  # noqa: E402
 
 ACCEPT = "application/json, text/event-stream"
+GITLEAKS = shutil.which("gitleaks") or "/opt/homebrew/bin/gitleaks"
+PROCESS_TOKEN = "token-of-the-process-test"
 
 
 def short_tmp() -> Path:
@@ -62,6 +67,13 @@ def rpc(method: str, params: dict = None) -> dict:
     if params is not None:
         body["params"] = params
     return body
+
+
+def observe_request(text: str) -> dict:
+    return {"op": "observe", "v": PROTOCOL_VERSION, "uid": uuid.uuid4().hex, "pid": os.getpid(),
+            "proc_start": protocol.proc_start(os.getpid()), "session_id": "conv-1", "cwd": "/Users/x/proj",
+            "at": protocol.utc_now(), "cc_version": "2.1.352", "account": None, "event": "UserPromptSubmit",
+            "title": None, "text": text, "detail": {}}
 
 
 class SchedulerTest(unittest.IsolatedAsyncioTestCase):
@@ -194,6 +206,19 @@ class LifespanTest(MailboxCase):
         self.assertIn("gitleaks", "\n".join(caught.output))
         self.client(mailbox)
         self.assertEqual(mailbox.store.schema_version(), 1)
+        self.assertEqual(ask_socket(self.layout.sock, observe_request("секрет или нет — не узнать")), {"ok": True})
+        with mailbox.store.reading() as conn:
+            self.assertEqual(conn.execute("SELECT kind, text FROM events").fetchall(),
+                             [("prompt", redact.NOT_RECORDED)])
+
+    def test_an_observed_prompt_is_read_back_over_http(self):
+        settings = config.Config(token="tok", port=8932, gitleaks=GITLEAKS)
+        client = self.client(server.Mailbox(self.layout, settings))
+        self.assertEqual(ask_socket(self.layout.sock, observe_request("почини импорт")), {"ok": True})
+        response = client.post("/duet", json=rpc("tools/call", {"name": "read_messages", "arguments": {}}),
+                               headers={"Accept": ACCEPT, "Authorization": "Bearer tok"})
+        [group] = response.json()["result"]["structuredContent"]["sessions"]
+        self.assertEqual([(event["kind"], event["text"]) for event in group["events"]], [("prompt", "почини импорт")])
 
 
 class LoggingTest(unittest.TestCase):
@@ -223,34 +248,74 @@ class LoggingTest(unittest.TestCase):
 class ProcessTest(unittest.TestCase):
     """server.py as launchd runs it: its own process, SIGTERM to stop."""
 
-    def test_starts_serves_and_stops_cleanly(self):
+    def start(self, **settings):
         tmp = short_tmp()
         self.addCleanup(shutil.rmtree, str(tmp), True)
         layout = config.ensure_state_dir(tmp / "s")
-        port = free_port()
-        config.save(config.Config(token="tok", port=port), layout.config)
-        env = dict(os.environ, DUET_MAILBOX_HOME=str(layout.home))
-        proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env, stdout=subprocess.PIPE,
+        self.port = free_port()
+        config.save(config.Config(token=PROCESS_TOKEN, port=self.port, **settings), layout.config)
+        self.env = dict(os.environ, DUET_MAILBOX_HOME=str(layout.home))
+        proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=self.env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT)
         self.addCleanup(proc.stdout.close)
-        self.addCleanup(lambda: proc.poll() is None and proc.kill())
-        url = f"http://127.0.0.1:{port}/duet"
+
+        def stop():
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+
+        self.addCleanup(stop)
         deadline = time.monotonic() + 30
         status = None
         while time.monotonic() < deadline and proc.poll() is None:
             try:
-                urllib.request.urlopen(url, timeout=1)
+                urllib.request.urlopen(f"http://127.0.0.1:{self.port}/duet", timeout=1)
             except urllib.error.HTTPError as exc:
                 status = exc.code
                 break
             except OSError:
                 time.sleep(0.1)
         self.assertEqual(status, 401, proc.stdout.read().decode() if proc.poll() is not None else "")
-        request = urllib.request.Request(url, data=json.dumps(rpc("tools/list")).encode(), method="POST", headers={
-            "Accept": ACCEPT, "Content-Type": "application/json", "Authorization": "Bearer tok"})
+        return proc, layout
+
+    def post(self, body: dict) -> dict:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/duet", data=json.dumps(body).encode(), method="POST",
+            headers={"Accept": ACCEPT, "Content-Type": "application/json",
+                     "Authorization": f"Bearer {PROCESS_TOKEN}"})
         with urllib.request.urlopen(request, timeout=5) as response:
             self.assertEqual(response.status, 200)
-            self.assertIn("result", json.loads(response.read()))
+            return json.loads(response.read())
+
+    def test_the_chain_from_the_hook_to_duet(self):
+        """System-python hook.py -> socket -> journal -> read_messages over HTTP -> duetctl.py status."""
+        proc, layout = self.start(gitleaks=GITLEAKS)
+        token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+        hook_env = {"PATH": "/nonexistent", "HOME": str(layout.home.parent), "DUET_MAILBOX_HOME": str(layout.home),
+                    "CLAUDE_CODE_SESSION_ATTENDED": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",
+                    "CLAUDE_PID": str(os.getpid())}
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": "conv-1", "cwd": "/Users/x/proj",
+                   "prompt": f"почини импорт, ключ {token}", "version": "2.1.352"}
+        hook = subprocess.run(["/usr/bin/python3", "-I", str(ROOT / "hook.py"), "observe"],
+                              input=json.dumps(payload).encode(), env=hook_env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=20)
+        self.assertEqual((hook.returncode, hook.stdout, hook.stderr), (0, b"", b""))
+        self.assertEqual(list(layout.spool.iterdir()), [], "the hook fell back to the spool")
+        answer = self.post(rpc("tools/call", {"name": "read_messages", "arguments": {}}))
+        [group] = answer["result"]["structuredContent"]["sessions"]
+        [event] = group["events"]
+        self.assertEqual(event["text"], "почини импорт, ключ [секрет вырезан: github-pat]")
+        ctl = subprocess.run([sys.executable, str(ROOT / "duetctl.py"), "status"], env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        out = ctl.stdout.decode()
+        self.assertEqual(ctl.returncode, 0, out + ctl.stderr.decode())
+        self.assertIn("сокет: отвечает", out)
+        self.assertIn("journal_events: 1", out)
+        self.assertNotIn(PROCESS_TOKEN, out)
+
+    def test_starts_serves_and_stops_cleanly(self):
+        proc, layout = self.start()
+        self.assertIn("result", self.post(rpc("tools/list")))
         self.assertIn("error", ask_socket(layout.sock, {"op": "ping", "v": PROTOCOL_VERSION}))
         proc.send_signal(signal.SIGTERM)
         # uvicorn shuts down gracefully, then re-raises the signal it caught: launchd sees a SIGTERM exit.

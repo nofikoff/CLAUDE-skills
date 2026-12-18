@@ -59,10 +59,22 @@ class SchemaTest(StoreCase):
         self.open()
         conn = self.raw()
         columns = {table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-                   for table in ("sessions", "messages", "events")}
+                   for table in ("sessions", "messages", "events", "conversations")}
         self.assertIn("awaiting_reply", columns["sessions"])
         self.assertIn("reported_at", columns["messages"])
-        self.assertTrue({"session", "conversation", "at", "kind", "text", "reply_to"} <= columns["events"])
+        self.assertTrue({"uid", "session", "conversation", "at", "kind", "text", "reply_to"} <= columns["events"])
+        self.assertIn("ended_at", columns["conversations"])
+
+    def test_an_event_uid_is_unique_and_may_be_absent(self):
+        self.open()
+        session = add_session(self.path)
+        conn = self.raw()
+        insert = "INSERT INTO events (uid, session, at, kind, text) VALUES (?, ?, 'x', 'prompt', 't')"
+        conn.execute(insert, ("u-1", session))
+        conn.execute(insert, (None, session))
+        conn.execute(insert, (None, session))
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute(insert, ("u-1", session))
 
     def test_journal_mode_is_wal(self):
         self.open()

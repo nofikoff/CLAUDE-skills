@@ -43,6 +43,35 @@ class SessionRow:
 _SESSION_SELECT = f"SELECT {', '.join(field.name for field in dataclasses.fields(SessionRow))} FROM sessions"
 
 
+@dataclasses.dataclass(frozen=True)
+class Observation:
+    """What one hook event writes, applied in one transaction by `Store.observe`."""
+
+    session: int
+    at: str
+    uid: str | None = None
+    conversation: str | None = None
+    # SessionStart: the conversation opens, or reopens when this start is newer than its end (/resume).
+    source: str | None = None
+    end_conversation: bool = False
+    # Journal row, if the event leaves one.
+    kind: str | None = None
+    text: str = ""
+    title: str | None = None
+    reset_awaiting: bool = False
+    decide: Callable[[str], str | None] | None = None
+    end_reason: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class Observed:
+    event: int | None
+    before: str
+    after: str
+    # False: the event is older than the session's state and changed neither it nor the reply link.
+    current: bool
+
+
 def _in(values: tuple[str, ...]) -> str:
     return ", ".join(f"'{value}'" for value in values)
 
@@ -74,10 +103,13 @@ _SCHEMA_V1 = (
         session_id TEXT PRIMARY KEY,
         session INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
         started_at TEXT NOT NULL,
-        source TEXT
+        source TEXT,
+        ended_at TEXT
     )""",
+    # uid: one per hook event; the same event can arrive from the socket and again from the spool.
     f"""CREATE TABLE events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uid TEXT UNIQUE,
         session INTEGER REFERENCES sessions (id),
         conversation TEXT REFERENCES conversations (session_id) ON DELETE SET NULL,
         at TEXT NOT NULL,
@@ -319,6 +351,29 @@ class Store:
                 f"{_SESSION_SELECT} WHERE state NOT IN ({_in(TERMINAL_STATES)}) ORDER BY id").fetchall()
         return [SessionRow(*row) for row in rows]
 
+    @staticmethod
+    def _transition(conn: sqlite3.Connection, session: int, decide: Callable[[str], str | None] | None, *,
+                    at: str, end_reason: str | None, activity: bool) -> tuple[str, str, bool]:
+        """(before, after, current); `current` is False for an event older than the state it would replace."""
+        row = conn.execute("SELECT state, state_since FROM sessions WHERE id = ?", (session,)).fetchone()
+        if row is None:
+            raise KeyError(session)
+        before, since = row
+        # Hooks run concurrently and the spool arrives late: a prompt older than the Stop already applied must
+        # not reopen the turn. `at` strings share one UTC form, so they compare as times.
+        current = at >= since
+        after = (decide(before) or before) if decide is not None and current else before
+        if after != before:
+            terminal = after in TERMINAL_STATES
+            conn.execute(
+                "UPDATE sessions SET state = ?, state_since = ?, "
+                "ended_at = CASE WHEN ? THEN ? ELSE ended_at END, "
+                "end_reason = CASE WHEN ? = 'ended' THEN ? ELSE end_reason END WHERE id = ?",
+                (after, at, terminal, at, after, end_reason, session))
+        if activity:
+            conn.execute("UPDATE sessions SET last_activity = MAX(last_activity, ?) WHERE id = ?", (at, session))
+        return before, after, current
+
     def transition(self, session: int, decide: Callable[[str], str | None], *, at: str,
                    end_reason: str | None = None, activity: bool = True) -> tuple[str, str]:
         """Move the session to `decide(current state)` (None: stay); (before, after).
@@ -327,18 +382,64 @@ class Store:
         state. `activity`: the change comes from an event of the session, which moves last_activity forward.
         """
         with self._writing() as conn:
-            row = conn.execute("SELECT state FROM sessions WHERE id = ?", (session,)).fetchone()
-            if row is None:
-                raise KeyError(session)
-            before = row[0]
-            after = decide(before) or before
-            if after != before:
-                terminal = after in TERMINAL_STATES
-                conn.execute(
-                    "UPDATE sessions SET state = ?, state_since = ?, "
-                    "ended_at = CASE WHEN ? THEN ? ELSE ended_at END, "
-                    "end_reason = CASE WHEN ? = 'ended' THEN ? ELSE end_reason END WHERE id = ?",
-                    (after, at, terminal, at, after, end_reason, session))
-            if activity:
-                conn.execute("UPDATE sessions SET last_activity = MAX(last_activity, ?) WHERE id = ?", (at, session))
+            before, after, _ = self._transition(conn, session, decide, at=at, end_reason=end_reason,
+                                                activity=activity)
             return before, after
+
+    def observe(self, obs: Observation) -> Observed | None:
+        """Apply one hook event; None when its uid is already in the journal, and then nothing changes."""
+        with self._writing() as conn:
+            if obs.conversation is not None:
+                conn.execute(
+                    "INSERT INTO conversations (session_id, session, started_at, source) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT (session_id) DO UPDATE SET "
+                    "source = coalesce(conversations.source, excluded.source), "
+                    "ended_at = CASE WHEN ? AND conversations.ended_at < excluded.started_at THEN NULL "
+                    "ELSE conversations.ended_at END",
+                    (obs.conversation, obs.session, obs.at, obs.source, obs.source is not None))
+            event = None
+            if obs.kind is not None:
+                # The upsert form, not INSERT OR IGNORE: that would also swallow a CHECK or NOT NULL violation.
+                cur = conn.execute(
+                    "INSERT INTO events (uid, session, conversation, at, kind, text) VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (uid) DO NOTHING",
+                    (obs.uid, obs.session, obs.conversation, obs.at, obs.kind, clip_text(obs.text)))
+                if cur.rowcount == 0:
+                    return None
+                event = cur.lastrowid
+            # An event without a row (start, end, interrupt) is not deduplicated: applied twice it changes
+            # nothing, since the second copy is never newer than the state the first one set.
+            if obs.end_conversation and obs.conversation is not None:
+                conn.execute("UPDATE conversations SET ended_at = ? WHERE session_id = ? AND ended_at IS NULL",
+                             (obs.at, obs.conversation))
+            before, after, current = self._transition(conn, obs.session, obs.decide, at=obs.at,
+                                                      end_reason=obs.end_reason, activity=True)
+            if obs.title is not None:
+                conn.execute("UPDATE sessions SET title = ? WHERE id = ? AND (? OR title IS NULL)",
+                             (obs.title, obs.session, current))
+            if obs.reset_awaiting and current:
+                conn.execute("UPDATE sessions SET awaiting_reply = NULL WHERE id = ?", (obs.session,))
+            return Observed(event, before, after, current)
+
+    def has_event(self, uid: str) -> bool:
+        with self._lock:
+            return self._conn.execute("SELECT 1 FROM events WHERE uid = ?", (uid,)).fetchone() is not None
+
+    # --- reads for the tools, and their two writes -----------------------------------------------------------
+
+    @contextlib.contextmanager
+    def reading(self) -> Iterator[sqlite3.Connection]:
+        """The connection for a group of reads; holding the lock keeps writes of other threads out between them."""
+        with self._lock:
+            yield self._conn
+
+    def advance_cursor(self, event_id: int) -> None:
+        """Duet has read up to `event_id`; never moves back, so a slower concurrent read cannot undo a faster one."""
+        with self._writing() as conn:
+            conn.execute("UPDATE cursor SET last_event_id = MAX(last_event_id, ?) WHERE id = 1", (event_id,))
+
+    def log_access(self, *, tool: str, target: str | None, text_len: int | None, client_ip: str | None,
+                   outcome: str, at: str | None = None) -> None:
+        with self._writing() as conn:
+            conn.execute("INSERT INTO access_log (at, tool, target, text_len, client_ip, outcome) "
+                         "VALUES (?, ?, ?, ?, ?, ?)", (at or utc_now(), tool, target, text_len, client_ip, outcome))

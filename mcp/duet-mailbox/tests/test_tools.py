@@ -1,0 +1,367 @@
+"""Read tools for Duet (tasks.md T013, contracts/duet-tools.md, FR-003, FR-005, FR-006, FR-017, FR-023, FR-029)."""
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from mcp.server import MCPServer  # noqa: E402
+from starlette.testclient import TestClient  # noqa: E402
+
+from duet_mailbox import VERSION, config, http, sessions  # noqa: E402
+from duet_mailbox.store import Store  # noqa: E402
+from duet_mailbox.tools import ToolFailure, Tools, register  # noqa: E402
+
+NOW = datetime(2026, 12, 18, 21, 0, tzinfo=timezone.utc)
+SESSION_KEYS = {"name", "title", "cwd", "state", "state_since", "last_activity", "unread", "account"}
+
+
+def at(hour: int, minute: int = 0, day: int = 18) -> str:
+    return f"2026-12-{day:02d}T{hour:02d}:{minute:02d}:00.000+00:00"
+
+
+class ToolsCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="duet-tools-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.store = Store.open(self.tmp / "mailbox.db")
+        self.addCleanup(self.store.close)
+        self.spool = self.tmp / "spool"
+        self.spool.mkdir()
+        self.tools = Tools(lambda: self.store, spool=self.spool, now=lambda: NOW)
+        self.pid = 100
+
+    def session(self, cwd="/Users/x/proj", *, state="idle", when=at(20), title=None, account=None):
+        self.pid += 1
+        row, _ = sessions.ensure_session(self.store, pid=self.pid, proc_start="Fri Dec 18 20:00:00 2026", cwd=cwd,
+                                         at=when, title=title, account=account)
+        if state != "idle":
+            self.store.transition(row.id, lambda current: state, at=when, end_reason="logout")
+        return self.store.session(row.id)
+
+    def event(self, session, text="текст", kind="prompt", when=at(20, 30), reply_to=None):
+        return self.store.add_event(session=session.id if session else None, kind=kind, text=text, at=when,
+                                    reply_to=reply_to)
+
+    def rows(self, sql, args=()):
+        conn = sqlite3.connect(str(self.tmp / "mailbox.db"))
+        try:
+            return conn.execute(sql, args).fetchall()
+        finally:
+            conn.close()
+
+    def assert_failure(self, code, call, *args, **kwargs):
+        with self.assertRaises(ToolFailure) as caught:
+            call(*args, **kwargs)
+        self.assertEqual(caught.exception.code, code)
+
+
+class ListSessionsTest(ToolsCase):
+    def test_live_and_recently_ended_by_default_without_texts(self):
+        live = self.session("/a/live", state="working", title="Работа", account="work")
+        recent = self.session("/a/recent", state="ended", when=at(20, 1))
+        self.session("/a/old-ended", state="ended", when=at(18, 59))
+        self.session("/a/old-lost", state="lost", when=at(17))
+        self.event(live, "секретный текст запроса")
+        listed = self.tools.list_sessions()["sessions"]
+        self.assertEqual({item["name"] for item in listed}, {live.name, recent.name})
+        for item in listed:
+            self.assertEqual(set(item), SESSION_KEYS)
+            self.assertNotIn("секретный", repr(item))
+        first = next(item for item in listed if item["name"] == live.name)
+        self.assertEqual((first["state"], first["title"], first["account"], first["cwd"]),
+                         ("working", "Работа", "work", "/a/live"))
+
+    def test_include_ended_lists_every_session(self):
+        for state, when in (("idle", at(20)), ("ended", at(10)), ("lost", at(9))):
+            self.session(state=state, when=when)
+        self.assertEqual(len(self.tools.list_sessions(include_ended=True)["sessions"]), 3)
+
+    def test_unread_counts_events_past_the_cursor(self):
+        one, two = self.session("/a/one"), self.session("/a/two")
+        for _ in range(3):
+            self.event(one)
+        unread = {item["name"]: item["unread"] for item in self.tools.list_sessions()["sessions"]}
+        self.assertEqual(unread, {one.name: 3, two.name: 0})
+        self.tools.read_messages()
+        self.assertEqual({item["unread"] for item in self.tools.list_sessions()["sessions"]}, {0})
+
+    def test_most_recently_active_first(self):
+        early = self.session("/a/early", when=at(19))
+        late = self.session("/a/late", when=at(20))
+        self.assertEqual([item["name"] for item in self.tools.list_sessions()["sessions"]], [late.name, early.name])
+
+
+class ReadMessagesTest(ToolsCase):
+    def test_three_latest_events_per_session_in_order_and_the_rest_counted(self):
+        session = self.session()
+        ids = [self.event(session, f"событие {n}", kind="prompt" if n % 2 else "result") for n in range(5)]
+        answer = self.tools.read_messages()
+        [group] = answer["sessions"]
+        self.assertEqual(group["name"], session.name)
+        self.assertEqual([event["id"] for event in group["events"]], ids[2:])
+        self.assertEqual(group["more"], 2)
+        self.assertEqual(set(group["events"][0]), {"id", "at", "kind", "text"})
+
+    def test_long_text_is_cut_to_500_characters_and_marked(self):
+        session = self.session()
+        self.event(session, "ж" * 600)
+        self.event(session, "коротко")
+        events = self.tools.read_messages()["sessions"][0]["events"]
+        self.assertEqual((len(events[0]["text"]), events[0]["truncated"]), (500, True))
+        self.assertNotIn("truncated", events[1])
+
+    def test_a_reply_carries_its_message(self):
+        session = self.session()
+        conn = sqlite3.connect(str(self.tmp / "mailbox.db"))
+        conn.execute("INSERT INTO messages (session, text, created_at, status) VALUES (?, 'm', ?, 'delivered')",
+                     (session.id, at(20)))
+        conn.commit()
+        message_id = conn.execute("SELECT max(id) FROM messages").fetchone()[0]
+        conn.close()
+        self.event(session, "ответ", kind="result", reply_to=message_id)
+        self.assertEqual(self.tools.read_messages()["sessions"][0]["events"][0]["reply_to"], message_id)
+
+    def test_the_cursor_moves_past_everything_read(self):
+        one, two = self.session("/a/one"), self.session("/a/two")
+        for _ in range(5):
+            self.event(one)
+        self.event(two)
+        self.assertEqual(len(self.tools.read_messages()["sessions"]), 2)
+        self.assertEqual(self.tools.read_messages()["sessions"], [])
+        later = self.event(two, "новое")
+        [group] = self.tools.read_messages()["sessions"]
+        self.assertEqual([event["id"] for event in group["events"]], [later])
+        self.assertEqual(group["more"], 0)
+
+    def test_ten_busy_sessions_fit_the_answer_budget(self):
+        for n in range(10):
+            session = self.session(f"/a/s{n}")
+            for _ in range(20):
+                self.event(session, "x" * 2000)
+        answer = self.tools.read_messages()
+        events = [event for group in answer["sessions"] for event in group["events"]]
+        self.assertEqual(len(events), 30)  # SC-003
+        self.assertTrue(all(len(event["text"]) <= 500 for event in events))
+
+    def test_one_session_is_read_without_moving_the_shared_cursor(self):
+        one, two = self.session("/a/one"), self.session("/a/two")
+        self.event(one, "первая")
+        self.event(two, "вторая")
+        [group] = self.tools.read_messages(session=one.name)["sessions"]
+        self.assertEqual(group["name"], one.name)
+        self.assertEqual({group["name"] for group in self.tools.read_messages()["sessions"]}, {one.name, two.name})
+
+    def test_unknown_session(self):
+        self.assert_failure("session_not_found", self.tools.read_messages, session="нет-такой")
+
+    def test_notices_of_the_mailbox_itself_are_shown(self):
+        self.store.add_notice("база журнала заменена", at=at(20))
+        answer = self.tools.read_messages()
+        self.assertEqual([notice["text"] for notice in answer["notices"]], ["база журнала заменена"])
+        self.assertNotIn("notices", self.tools.read_messages())
+
+
+class SessionActivityTest(ToolsCase):
+    def test_newest_first_with_a_page_back(self):
+        session = self.session()
+        ids = [self.event(session, f"событие {n}") for n in range(15)]
+        first = self.tools.session_activity(session.name)
+        self.assertEqual([event["id"] for event in first["events"]], ids[::-1][:10])
+        self.assertEqual(first["before_id"], ids[5])
+        second = self.tools.session_activity(session.name, before_id=first["before_id"])
+        self.assertEqual([event["id"] for event in second["events"]], ids[::-1][10:])
+        self.assertIsNone(second["before_id"])
+        self.assertEqual((first["name"], first["state"]), (session.name, "idle"))
+
+    def test_limit_and_text_cut(self):
+        session = self.session()
+        for _ in range(4):
+            self.event(session, "ж" * 501)
+        events = self.tools.session_activity(session.name, limit=3)["events"]
+        self.assertEqual(len(events), 3)
+        self.assertTrue(all(event["truncated"] and len(event["text"]) == 500 for event in events))
+
+    def test_reading_history_does_not_move_the_cursor(self):
+        session = self.session()
+        self.event(session)
+        self.tools.session_activity(session.name)
+        self.assertEqual(len(self.tools.read_messages()["sessions"]), 1)
+
+    def test_unknown_session(self):
+        self.assert_failure("session_not_found", self.tools.session_activity, "нет-такой")
+
+
+class GetMessageTest(ToolsCase):
+    def test_full_text_by_id(self):
+        session = self.session()
+        event = self.event(session, "ж" * 3000, kind="result", when=at(20, 5))
+        self.assertEqual(self.tools.get_message(event), {"id": event, "session": session.name, "at": at(20, 5),
+                                                         "kind": "result", "text": "ж" * 3000, "reply_to": None})
+
+    def test_a_mailbox_notice_has_no_session(self):
+        event = self.store.add_notice("замена базы", at=at(20))
+        self.assertIsNone(self.tools.get_message(event)["session"])
+
+    def test_unknown_id(self):
+        self.assert_failure("event_not_found", self.tools.get_message, 999)
+
+
+class SearchTest(ToolsCase):
+    def test_cyrillic_without_case(self):
+        session = self.session()
+        event = self.event(session, "Почини Импорт заказов из ERP")
+        self.event(session, "совсем другое")
+        answer = self.tools.search("ИМПОРТ")
+        self.assertEqual(answer["total"], 1)
+        [match] = answer["matches"]
+        self.assertEqual((match["id"], match["session"], match["kind"], match["at"]),
+                         (event, session.name, "prompt", at(20, 30)))
+        self.assertIn("Импорт", match["snippet"])
+
+    def test_every_word_must_match(self):
+        session = self.session()
+        both = self.event(session, "импорт заказов")
+        self.event(session, "импорт товаров")
+        self.assertEqual([m["id"] for m in self.tools.search("заказов импорт")["matches"]], [both])
+
+    def test_ten_newest_matches_and_the_total(self):
+        session = self.session()
+        ids = [self.event(session, f"get-id номер {n}") for n in range(12)]
+        answer = self.tools.search("get-id")
+        self.assertEqual(answer["total"], 12)
+        self.assertEqual([m["id"] for m in answer["matches"]], ids[::-1][:10])
+
+    def test_snippet_is_at_most_300_characters(self):
+        session = self.session()
+        self.event(session, ("слово " * 200) + "иголка " + ("слово " * 200))
+        [match] = self.tools.search("иголка")["matches"]
+        self.assertLessEqual(len(match["snippet"]), 300)
+        self.assertIn("иголка", match["snippet"])
+
+    def test_filters_by_session_and_period(self):
+        one, two = self.session("/a/one"), self.session("/a/two")
+        early = self.event(one, "релиз", when=at(9, day=1))
+        middle = self.event(one, "релиз", when=at(9, day=10))
+        self.event(two, "релиз", when=at(9, day=10))
+        late = self.event(one, "релиз", when=at(9, day=17))
+        self.assertEqual({m["id"] for m in self.tools.search("релиз", session=one.name)["matches"]},
+                         {early, middle, late})
+        self.assertEqual({m["id"] for m in self.tools.search("релиз", session=one.name, since="2026-12-05",
+                                                             until="2026-12-10")["matches"]}, {middle})
+        self.assertEqual({m["id"] for m in self.tools.search("релиз", since="2026-12-10T10:00:00+00:00")
+                          ["matches"]}, {late})
+
+    def test_fts_syntax_in_the_query_is_taken_literally(self):
+        session = self.session()
+        target = self.event(session, 'near "кавычки" a-b звёздочка* (скобка) col:x')
+        for query in ('"', "*", "NEAR", "-", "a - b", "(", ")", "col:x", '"незакрытая', "OR", "AND NOT",
+                      "NEAR(a b)", "^начало", "звёздочка*", "{a b}:c"):
+            with self.subTest(query=query):
+                answer = self.tools.search(query)
+                self.assertLessEqual(answer["total"], 1)
+        self.assertEqual([m["id"] for m in self.tools.search("near")["matches"]], [target])
+
+    def test_an_empty_query_finds_nothing(self):
+        self.event(self.session())
+        self.assertEqual(self.tools.search("   "), {"matches": [], "total": 0})
+
+    def test_unknown_session_and_bad_dates(self):
+        self.assert_failure("session_not_found", self.tools.search, "x", session="нет-такой")
+        self.assert_failure("bad_date", self.tools.search, "x", since="вчера")
+
+
+class StatusTest(ToolsCase):
+    def test_fields(self):
+        self.session(state="working")
+        self.session(state="ended", when=at(19))
+        self.event(self.session(), when=at(20, 40))
+        self.store.add_notice("x", at=at(20, 10))
+        (self.spool / "1-a.jsonl").write_bytes(b"x" * 100)
+        (self.spool / "1-a.1").write_bytes(b"y" * 20)
+        self.store.log_access(tool="list_sessions", target=None, text_len=None, client_ip="160.79.104.10",
+                              outcome="ok", at=at(20, 50))
+        self.store.log_access(tool="status", target=None, text_len=None, client_ip=None, outcome="ok",
+                              at=at(20, 55))
+        status = self.tools.status()
+        self.assertEqual(status, {
+            "version": VERSION, "last_event_at": at(20, 40),
+            "sessions": {"working": 1, "idle": 1, "waiting_permission": 0, "waiting_input": 0, "ended": 1,
+                         "lost": 0},
+            "spool_bytes": 120, "journal_events": 2, "last_external_call_at": at(20, 50), "write_error": None})
+
+    def test_an_empty_mailbox(self):
+        status = self.tools.status()
+        self.assertEqual((status["last_event_at"], status["journal_events"], status["spool_bytes"]), (None, 0, 0))
+
+    def test_write_error_is_reported(self):
+        self.store.write_error = "2026-12-18T21:00:00.000+00:00: database or disk is full"
+        self.assertIn("disk is full", self.tools.status()["write_error"])
+
+
+class AccessLogTest(ToolsCase):
+    """Through the MCP layer, as Duet calls it: every call leaves one access_log row and no text."""
+
+    def setUp(self):
+        super().setUp()
+        cfg = self.tmp / "config.json"
+        config.save(config.Config(token="tok"), cfg)
+        mcp = MCPServer("duet-mailbox-test")
+        register(mcp, self.tools)
+        app = http.create_app(mcp, token=config.token_reader(cfg), host=None, port=8932)
+        self.client = TestClient(app, base_url="http://127.0.0.1:8932")
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+
+    def call(self, name, arguments=None, **headers):
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name,
+                                                                             "arguments": arguments or {}}}
+        sent = {"Accept": "application/json, text/event-stream", "Authorization": "Bearer tok"}
+        sent.update({key.replace("_", "-"): value for key, value in headers.items()})
+        response = self.client.post("/duet", json=body, headers=sent)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["result"]
+
+    def log(self):
+        return self.rows("SELECT tool, target, text_len, client_ip, outcome FROM access_log ORDER BY id")
+
+    def test_each_call_is_logged_with_the_cloudflare_address(self):
+        session = self.session()
+        self.assertFalse(self.call("list_sessions", CF_Connecting_IP="160.79.104.10")["isError"])
+        self.call("session_activity", {"name": session.name})
+        self.assertEqual(self.log(), [("list_sessions", None, None, "160.79.104.10", "ok"),
+                                      ("session_activity", session.name, None, None, "ok")])
+
+    def test_a_refused_call_is_logged_with_its_code(self):
+        result = self.call("session_activity", {"name": "нет-такой"})
+        self.assertTrue(result["isError"])
+        self.assertIn("session_not_found", result["content"][0]["text"])
+        self.assertEqual(self.log(), [("session_activity", "нет-такой", None, None, "session_not_found")])
+
+    def test_the_query_text_is_not_logged(self):
+        self.call("search", {"query": "приватная фраза", "session": None})
+        self.call("get_message", {"id": 5})
+        self.assertNotIn("приватная", repr(self.rows("SELECT * FROM access_log")))
+        self.assertEqual([row[:2] for row in self.log()], [("search", None), ("get_message", "5")])
+
+    def test_every_tool_is_listed_with_a_description(self):
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        response = self.client.post("/duet", json=body, headers={"Accept": "application/json, text/event-stream",
+                                                                 "Authorization": "Bearer tok"})
+        listed = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
+        self.assertTrue({"list_sessions", "read_messages", "session_activity", "get_message", "search", "status"}
+                        <= set(listed))
+        self.assertTrue(all(tool["description"] for tool in listed.values()))
+
+    def test_structured_answers(self):
+        self.session()
+        result = self.call("list_sessions")
+        self.assertEqual(len(result["structuredContent"]["sessions"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,8 +27,8 @@ import uvicorn  # noqa: E402
 from mcp.server import MCPServer  # noqa: E402
 from starlette.applications import Starlette  # noqa: E402
 
-from duet_mailbox import VERSION, config, http, redact, sessions  # noqa: E402
-from duet_mailbox.intake import Intake  # noqa: E402
+from duet_mailbox import VERSION, config, http, redact, sessions, tools  # noqa: E402
+from duet_mailbox.intake import Intake, Observer  # noqa: E402
 from duet_mailbox.store import Store  # noqa: E402
 
 log = logging.getLogger("duet_mailbox.server")
@@ -94,6 +94,8 @@ class Mailbox:
         self.scheduler = Scheduler()
         self.scheduler.every(LIVENESS_SECONDS, self.check_liveness, name="liveness")
         self.mcp = MCPServer("duet-mailbox", version=VERSION)
+        self.tools = tools.Tools(lambda: self.store, spool=layout.spool)
+        tools.register(self.mcp, self.tools)
 
     def check_liveness(self) -> None:
         lost = sessions.check_liveness(self.store)
@@ -106,6 +108,7 @@ class Mailbox:
         if self.store.replaced is not None:
             log.error("journal did not open and was set aside as %s", self.store.replaced.name)
         try:
+            self.intake.register("observe", Observer(self.store, self.redactor))
             await self.intake.start()
             try:
                 await self.scheduler.start()

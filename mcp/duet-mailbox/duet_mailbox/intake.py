@@ -1,7 +1,7 @@
 """Unix socket the hooks talk to: one JSON line in, one JSON line out (contracts/hook-socket.md).
 
-Handlers of `observe`, `deliver` and `wait` are registered from outside; this module owns framing, the protocol
-version check and the error answers the hook acts on.
+`Intake` owns framing, the protocol version check and the error answers the hook acts on; handlers of `observe`,
+`deliver` and `wait` are registered from outside. `Observer` is the `observe` handler.
 """
 from __future__ import annotations
 
@@ -13,11 +13,13 @@ import logging
 import os
 import socket
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import SUPPORTED_PROTOCOLS
-from .store import StoreWriteError
+from . import SUPPORTED_PROTOCOLS, sessions
+from .redact import NOT_RECORDED, RedactionError, Redactor
+from .store import Observation, Store, StoreWriteError
 
 log = logging.getLogger(__name__)
 
@@ -131,8 +133,122 @@ class Intake:
             return {"error": "unknown_op"}
         try:
             return await handler(request)
+        except BadRequest as exc:
+            log.warning("%s refused: %s", op, exc)
+            return {"error": "bad_request"}
         except StoreWriteError:
             return {"error": "write_failed"}
         except Exception:
             log.exception("handler of %s failed", op)
             return {"error": "internal"}
+
+
+class BadRequest(Exception):
+    """A request field has the wrong type or form; the message names the field, never its value."""
+
+
+def _field(request: dict[str, Any], name: str, kind: type | tuple[type, ...], *, required: bool = True) -> Any:
+    value = request.get(name)
+    if value is None and not required:
+        return None
+    if not isinstance(value, kind) or isinstance(value, bool):
+        raise BadRequest(f"field {name}")
+    return value
+
+
+def normalize_at(value: str) -> str:
+    """The hook's time in the one form every `at` of the journal has (protocol.utc_now), so strings compare."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        raise BadRequest("field at") from None
+    if moment.tzinfo is None:
+        raise BadRequest("field at has no offset")
+    return moment.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+
+
+# Notifications that leave a notice: the ones that stop the session until the author acts (FR-004).
+_WAITING_NOTICE = {
+    "permission_prompt": "ждёт разрешения",
+    "elicitation_dialog": "ждёт ввода",
+    "agent_needs_input": "ждёт ввода",
+}
+KNOWN_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "Notification", "SessionEnd")
+FAILED_TURN = "ход завершился сбоем"
+
+
+class Observer:
+    """The `observe` handler: one hook event becomes journal rows and a session state (tasks.md T014).
+
+    The answer comes after redaction and the write; a hook that gave up at 300 ms has spooled the same event,
+    and its uid makes the second copy a no-op. Redaction runs as a subprocess and the write in a thread, so
+    connections of different sessions do not wait for each other.
+    """
+
+    def __init__(self, store: Store, redactor: Redactor, *, cancel: Callable[[int], None] | None = None):
+        self.store = store
+        self.redactor = redactor
+        # Ends the delivery waiter of a session when the author starts a turn or the conversation ends (T029).
+        self.cancel = cancel
+
+    async def _redacted(self, text: str | None, failed: str | None = NOT_RECORDED) -> str | None:
+        if not text:
+            return None
+        try:
+            return await self.redactor.redact(text)
+        except RedactionError as exc:
+            log.warning("text not recorded: %s", exc)
+            return failed
+
+    def _row(self, event: str, detail: dict[str, Any], cc_version: str | None) -> tuple[str | None, str | None]:
+        """(kind, prefix) of the journal row the event leaves; kind None: no row."""
+        if event == "UserPromptSubmit":
+            return "prompt", None
+        if event == "Stop":
+            return "result", None
+        if event == "StopFailure":
+            return "notice", FAILED_TURN
+        if event == "Notification":
+            label = _WAITING_NOTICE.get(detail.get("notification_type"))
+            return ("notice", label) if label else (None, None)
+        if event not in KNOWN_EVENTS:
+            return "notice", f"формат изменился: событие {event} (Claude Code {cc_version or 'версия неизвестна'})"
+        return None, None
+
+    async def __call__(self, request: dict[str, Any]) -> dict[str, Any]:
+        pid = _field(request, "pid", int)
+        proc_start = _field(request, "proc_start", str)
+        event = _field(request, "event", str)
+        cwd = _field(request, "cwd", str)
+        at = normalize_at(_field(request, "at", str))
+        uid = _field(request, "uid", str, required=False)
+        conversation = _field(request, "session_id", str, required=False)
+        cc_version = _field(request, "cc_version", str, required=False)
+        account = _field(request, "account", str, required=False)
+        title = _field(request, "title", str, required=False)
+        text = _field(request, "text", str, required=False)
+        detail = _field(request, "detail", dict, required=False) or {}
+
+        if uid is not None and await asyncio.to_thread(self.store.has_event, uid):
+            return {"ok": True}  # the spool copy of an event the socket already delivered
+        kind, prefix = self._row(event, detail, cc_version)
+        # A title whose redaction failed is dropped rather than shown as the marker.
+        body, clean_title = await asyncio.gather(self._redacted(text if kind else None),
+                                                 self._redacted(title, failed=None))
+        if prefix is not None:
+            body = f"{prefix}: {body}" if body else prefix
+        session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=pid, proc_start=proc_start,
+                                             cwd=cwd, at=at, title=clean_title, account=account)
+        source = detail.get("source") if event == "SessionStart" else None
+        reason = detail.get("reason") if event == "SessionEnd" else None
+        observation = Observation(
+            session=session.id, at=at, uid=uid, conversation=conversation,
+            source=source if isinstance(source, str) else None, end_conversation=event == "SessionEnd", kind=kind,
+            text=body or "", title=clean_title, reset_awaiting=event == "UserPromptSubmit",
+            decide=lambda current: sessions.next_state(current, event, detail),
+            end_reason=reason if isinstance(reason, str) else None)
+        observed = await asyncio.to_thread(self.store.observe, observation)
+        if (observed is not None and observed.current and self.cancel is not None
+                and event in ("UserPromptSubmit", "SessionEnd")):
+            self.cancel(session.id)
+        return {"ok": True}

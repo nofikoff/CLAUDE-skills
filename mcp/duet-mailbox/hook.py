@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import traceback
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONNECT_BUDGET = 0.3
@@ -23,6 +24,9 @@ LOG_LIMIT = 64 * 1024
 TEXT_FIELDS = ("prompt", "last_assistant_message", "message")
 DETAIL_FIELDS = ("source", "reason", "notification_type")
 LATER = ("deliver", "wait")  # T031; registered from the start, so they must already exit 0 quietly
+# Answers after which the event goes to the spool. The mailbox drops a repeated uid, so spooling an event it
+# may already hold costs nothing, while a lost one is gone.
+SPOOL_ON = ("write_failed", "internal")
 
 
 class HookError(Exception):
@@ -129,6 +133,7 @@ def observe_request(hook_input, environ, pid, start, version, protocol):
     request = {
         "op": "observe",
         "v": version,
+        "uid": uuid.uuid4().hex,  # the socket copy and the spool copy of one event share it
         "pid": pid,
         "proc_start": start,
         "session_id": hook_input.get("session_id"),
@@ -223,7 +228,7 @@ def run(op, environ, stdin):
     pid, start = identity(environ, protocol)
     request = observe_request(hook_input, environ, pid, start, PROTOCOL_VERSION, protocol)
     answer = exchange(layout.sock, request, REPLY_BUDGET["observe"])
-    if answer is None or answer.get("error") == "write_failed":
+    if answer is None or answer.get("error") in SPOOL_ON:
         spool(layout, request, protocol)
     elif answer.get("error"):
         note(environ, op, "mailbox answered %s" % answer["error"])

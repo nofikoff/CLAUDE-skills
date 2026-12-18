@@ -214,6 +214,15 @@ class RequestTest(HookCase):
         self.assertEqual(request["account"], "work")
         self.assertRegex(request["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+00:00$")
 
+    def test_each_event_carries_its_own_uid(self):
+        box = self.mailbox()
+        for _ in range(2):
+            self.assert_quiet_exit(self.run_hook("observe", prompt())[0])
+        first, second = box.requests
+        for request in (first, second):
+            self.assertRegex(request["uid"], r"^[0-9a-f]{32}$")
+        self.assertNotEqual(first["uid"], second["uid"])
+
     def test_absent_account_and_version_are_null(self):
         payload = prompt()
         del payload["version"]
@@ -324,6 +333,19 @@ class BudgetTest(HookCase):
         proc, _ = self.run_hook("observe", prompt())
         self.assert_quiet_exit(proc)
         self.assertEqual(len(self.spool_lines()), 1)
+
+    def test_an_internal_error_spools_too(self):
+        # The uid makes a repeat harmless, so a handler failure no longer costs the event.
+        self.mailbox(answer=lambda request: {"error": "internal"})
+        proc, _ = self.run_hook("observe", prompt())
+        self.assert_quiet_exit(proc)
+        self.assertEqual(len(self.spool_lines()), 1)
+
+    def test_the_spooled_line_keeps_the_uid_the_socket_saw(self):
+        box = self.mailbox(silent=True)
+        proc, _ = self.run_hook("observe", prompt())
+        self.assert_quiet_exit(proc)
+        self.assertEqual(self.spool_lines()[0]["uid"], box.requests[0]["uid"])
 
     def test_an_unsupported_version_answer_neither_spools_nor_fails(self):
         self.mailbox(answer=lambda request: {"error": "unsupported_version"})
