@@ -1,0 +1,222 @@
+---
+
+description: "Task list for the Duet mailbox"
+---
+
+# Tasks: Duet mailbox for all Claude Code sessions
+
+**Input**: Design documents from `specs/023-duet-mailbox/`
+
+**Prerequisites**: [plan.md](plan.md), [spec.md](spec.md), [research.md](research.md), [data-model.md](data-model.md), [contracts/](contracts/), [quickstart.md](quickstart.md)
+
+**Tests**: план задаёт `unittest` на модуль (`plan.md` §Technical Context, §Project Structure), поэтому тесты пишутся перед реализацией и сначала падают. Почтовый ящик: `cd mcp/duet-mailbox && uv run --with 'mcp>=2,<3' python -m unittest discover -s tests`. Hook — на системном 3.9: `cd mcp/duet-mailbox && /usr/bin/python3 -I -m unittest discover -s tests -p 'test_hook.py'` (форма `-m unittest tests/test_hook.py` под `-I` не импортирует модуль: `-I` убирает cwd из `sys.path`, проверено 2026-12-18).
+
+**Organization**: задачи сгруппированы по user story; каждая story проверяется отдельно.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: можно параллельно (разные файлы, нет зависимости от незакрытых задач)
+- **[Story]**: к какой user story относится задача (US1, US2, US3)
+- **Основная сессия**: задачу выполняет основная сессия, а не субагент — `hooks/scope_check.sh` запрещает субагентам писать `~/.claude/settings.json`, а Playwright есть только у основной сессии
+
+## Path Conventions
+
+- Код: `mcp/duet-mailbox/` (`plan.md` §Project Structure); `M/` ниже = `mcp/duet-mailbox/`.
+- Состояние: `~/.claude/duet-mailbox/` вне белого списка `.gitignore` (`research.md` R7). Тесты подменяют каталог переменной `DUET_MAILBOX_HOME` и никогда не пишут в настоящий.
+- Реальный хост, токен и имя аккаунта Cloudflare не попадают ни в один отслеживаемый файл (FR-018); в коде, тестах и документах — только алиас `duet-mailbox.example.com`.
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: каркас каталога и общие константы
+
+- [ ] T001 Создать каркас `M/duet_mailbox/__init__.py`: `VERSION = "1.0.0"`, `PROTOCOL_VERSION = 1`, `SUPPORTED_PROTOCOLS = (1,)` — предыдущая версия добавляется туда при первом повышении протокола (FR-032). Создать `M/server.py` с заголовком PEP 723 по образцу `mcp/gsheets/server.py` (`requires-python = ">=3.11"`, `dependencies = ["mcp>=2,<3"]`) и пустой `main()`; каталог `M/tests/`.
+- [ ] T002 [P] Написать `M/tests/test_config.py`, затем `M/duet_mailbox/config.py` (Python ≥ 3.9, только stdlib: модуль импортирует и `duetctl.py`). Каталог состояния — `DUET_MAILBOX_HOME`, иначе `~/.claude/duet-mailbox`; создаётся с правами `0700`, у существующего права приводятся к `0700`. Пути: `mailbox.db`, `spool/`, `hook.sock`, `config.json`, `logs/`, `cloudflared.yml`. `config.json` (`0600`): `token`, `host` (null без tunnel), `port` (8932), `tunnel_name`, `credentials_file`, абсолютные пути `uv`, `gitleaks`, `cloudflared`. Файл с правами шире `0600` загрузчик не читает и сообщает почему. `token_reader()` перечитывает токен, когда меняется `st_mtime_ns` файла: так прежний токен перестаёт действовать без перезапуска (FR-016). Запись — во временный файл `0600` и `os.replace`.
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: журнал, вырезание секретов, сессии, сокет, HTTP-вход, hook и установка — всё, без чего не работает ни одна story
+
+**⚠️ CRITICAL**: работа над user stories начинается после этой фазы
+
+- [ ] T003 Написать `M/tests/test_store.py`: схема по `data-model.md` создаётся на пустой базе; `PRAGMA journal_mode` = `wal`; `meta.schema_version` переносится с 0 на 1 при открытии; строки `events_fts` появляются и исчезают вместе с `events` (триггеры `content='events'`, `tokenize='unicode61 remove_diacritics 2'`); текст длиннее 64 КБ (UTF-8) усекается по границе символа и получает пометку `[усечено: исходно N КБ]` (FR-032); файл с мусором вместо базы переименовывается в `mailbox.db.corrupt-<YYYYMMDDTHHMMSS>`, создаётся новая база, первая строка `events` — `notice` о замене (FR-012).
+- [ ] T004 Реализовать `M/duet_mailbox/store.py` по T003. `events.session` допускает NULL только у `kind = 'notice'` уровня почтового ящика (замена базы, ошибка записи): у такой пометки нет сессии. Открытие базы: `PRAGMA quick_check`, при отказе — карантин из T003. Колонки `sessions.awaiting_reply` (fk → `messages.id`, null) и `messages.reported_at` (null) добавляются здесь же, их смысл — в T024 и T026. Все записи — через методы модуля; при `sqlite3.OperationalError` (диск заполнен, база заблокирована) метод поднимает `StoreWriteError` и сохраняет текст ошибки для `status.write_error`; первая успешная запись после ошибки очищает его.
+- [ ] T005 [P] Написать `M/tests/test_redact.py`, затем `M/duet_mailbox/redact.py` (FR-010, SC-010, `research.md` R6). `gitleaks stdin --no-banner --report-format json --report-path - --config ~/.claude/.gitleaks.toml` (файл продолжает правила по умолчанию через `[extend] useDefault = true`) с абсолютным путём `gitleaks` из `config.json`, тайм-аут 5 с; `--exit-code` задаётся так, чтобы «найдены утечки» отличалось от ошибки запуска. Каждое значение `Secret` из отчёта заменяется во всём тексте на `[секрет вырезан: <RuleID>]`. Точные значения — `load_secrets(None, Path.home() / ".claude")` из `githooks/leakscan.py` (импорт по пути к `githooks/`, перечитывается раз в час); их пометка — `[секрет вырезан: local-secret]`. Пометка не выдаёт ни длины, ни части значения. Любой сбой (нет бинарника, тайм-аут, код выхода ошибки, неразборный JSON) поднимает `RedactionError`; вызывающий пишет вместо текста `[не записано: ошибка фильтра секретов]`. Тест покрывает случайный `ghp_` из 36 символов, ключ доступа AWS, значение из временного файла секретов `0600` и отсутствующий бинарник.
+- [ ] T006 Написать `M/tests/test_sessions.py`, затем `M/duet_mailbox/sessions.py` (зависит от T004). Сессия — пара `pid` + `proc_start`, `INSERT OR IGNORE` на уникальной паре, чтобы два первых события одной сессии не создали двух. Имя — `<basename cwd>-<3 hex>`; hex — первые 3 символа `sha1(f"{pid}:{proc_start}")`, при совпадении с любым известным именем — следующие 3 символа; имя не меняется и не переиспользуется (FR-027). Переходы состояний — по `data-model.md` §State transitions. Живость — `LC_ALL=C ps -o lstart= -p <pid>`, сравнение с `proc_start`: процесса нет или время запуска другое — `lost` (FR-004).
+- [ ] T007 Написать `M/tests/test_intake.py` (каркас), затем `M/duet_mailbox/intake.py` (зависит от T004). asyncio-сервер на `hook.sock`: устаревший файл сокета удаляется, `bind` под `umask 0o177`, после него `chmod 0600`. Одно соединение — одна строка JSON запроса и одна строка ответа. `v` вне `SUPPORTED_PROTOCOLS` → `{"error": "unsupported_version"}`. Неизвестный `op` → `{"error": "unknown_op"}`. Обработчики `op` регистрируются извне (`observe` — T014, `deliver` и `wait` — T029). `StoreWriteError` обработчика → `{"error": "write_failed"}`, и hook пишет событие в spool.
+- [ ] T008 [P] Написать `M/tests/test_hook.py`, затем общую часть `M/hook.py`: Python 3.9, только stdlib, запуск `python3 -I` (`contracts/settings-hooks.md`). Тест запускает `/usr/bin/python3 -I hook.py <op>` подпроцессом с временным `DUET_MAILBOX_HOME` и поддельным сервером сокета в потоке. Покрывает:
+  - весь код — внутри обработчика, который ловит любое исключение, кроме `SystemExit`, пишет его в `logs/hook.log` и выходит с кодом 0 (образец — `hooks/usage_line.py`); нет каталога состояния или `config.json` → сразу 0;
+  - отбор (FR-019, `research.md` R3): `CLAUDE_CODE_SESSION_ATTENDED != "1"`, `CLAUDE_CODE_ENTRYPOINT` с префиксом `sdk-` или `agent_id` во входе → выход 0 без сокета и без spool; нет `CLAUDE_CODE_SESSION_ATTENDED` → решает `CLAUDE_CODE_ENTRYPOINT`; нет и его → выход 0;
+  - `pid` — `CLAUDE_PID`, иначе ближайший предок с `comm` = `claude` по `ps -o ppid=,comm=`; `proc_start` — `LC_ALL=C ps -o lstart= -p <pid>`; `account` — последний компонент `CLAUDE_CONFIG_DIR`, который ставит `cswap run`, иначе null (hook не вызывает `cswap`: ~0,25 с на вызов, `hooks/usage.py:27`); `cc_version` — из входа hook (`version`), иначе null;
+  - текстовые поля длиннее 64 КБ усекаются до сокета и spool с пометкой T003;
+  - клиент сокета укладывает соединение, запрос и ответ в 300 мс; невалидные байты — `errors="replace"`;
+  - сокет недоступен или ответ не пришёл за 300 мс → строка в `spool/<pid>-<proc_start>.jsonl` (`0600`, один `write` с `O_APPEND`); у файла от 512 КБ — `os.replace` в `<имя>.1` и прибавление числа строк затёртого `.1` к `<имя>.lost` (`data-model.md` §Spool); выход 0.
+  - подкоманды `deliver` и `wait` до T031 выходят с кодом 0 и пустым stdout.
+- [ ] T009 [P] Написать `M/tests/test_http.py`, затем `M/duet_mailbox/http.py` (FR-014, FR-015, FR-029, `research.md` R5; API SDK сверить через context7 `/modelcontextprotocol/python-sdk`). Starlette-приложение монтирует `streamable_http_app()` на `/duet` со `stateless_http=True` и `json_response=True`; `transport_security.allowed_hosts` = `host` из `config.json`, `127.0.0.1:8932`, `localhost:8932` → чужой `Host` получает `421`. Своя ASGI-middleware сверяет `Authorization: Bearer <token>` через `hmac.compare_digest` с `token_reader()` из T002 → иначе `401`. `CF-Connecting-IP` передаётся в контекст вызова для `access_log`. Тест — Starlette `TestClient`: без токена `401`, неверный `401`, верный `200`, после смены токена в `config.json` прежний `401` без перезапуска, `Host: evil.example` `421`.
+- [ ] T010 Собрать `M/server.py` (зависит от T002–T009): `config` → `store` (перенос схемы) → `intake` на сокете → uvicorn на `127.0.0.1:<port>`; lifespan Starlette входит в `mcp.session_manager.run()`. Периодические задачи регистрируются в одном планировщике: живость сессий раз в 60 с (T006), очистка раз в час (T019), приём spool раз в 60 с (T033). Лог — `logs/mailbox.log` с ротацией по размеру. Если `gitleaks` не найден, сервер всё равно стартует: тексты тогда не записываются (FR-010).
+- [ ] T011 Написать `M/tests/test_duetctl.py`, затем `M/duetctl.py` — Python 3.9, stdlib, переиспользует `duet_mailbox/config.py`. Тест подменяет `HOME`, `DUET_MAILBOX_HOME` и путь `launchctl` переменной `DUETCTL_LAUNCHCTL`. Подкоманды:
+  - `install [--no-tunnel] [--host H]` — каталог состояния, токен `secrets.token_urlsafe(32)` (256 бит, FR-016) только при первой установке, абсолютные пути `uv`, `gitleaks`, `cloudflared` в `config.json`; пишет `~/Library/LaunchAgents/local.claude.duet-mailbox.plist` (`uv run --script M/server.py`, `KeepAlive`, `StandardOutPath` и `StandardErrorPath` в `logs/`); повторный запуск делает `bootout` и снова `bootstrap gui/<uid>`;
+  - `uninstall [--purge]` — `bootout` обоих agents, plist удаляются; каталог состояния удаляется только с `--purge`;
+  - `rotate-token` — новый токен атомарной записью; печатает его один раз для connector; прежний перестаёт действовать сразу (T009);
+  - `status` — локальная часть: сокет отвечает, права каталога `0700` и `config.json` `0600`, вызов инструмента `status` через `http://127.0.0.1:<port>/duet` с токеном (JSON-RPC streamable HTTP через `urllib`).
+
+**Checkpoint**: каркас готов — сервер стартует под launchd, hook безопасен в любой сессии
+
+---
+
+## Phase 3: User Story 1 - Duet знает, чем занят автор во всех сессиях (Priority: P1) 🎯 MVP
+
+**Goal**: журнал запросов автора и ответов Claude по всем интерактивным сессиям, чтение и поиск из Duet через публичный вход
+
+**Independent Test**: две сессии под разными аккаунтами cswap, по запросу в каждой; `list_sessions` и `read_messages` локальным MCP-клиентом показывают обе с запросами и ответами (`quickstart.md` §3), затем то же из Duet через connector (`quickstart.md` §5)
+
+### Tests for User Story 1 ⚠️
+
+- [ ] T012 [P] [US1] Дописать в `M/tests/test_intake.py` сценарии `observe`: `SessionStart` создаёт сессию в `idle` и разговор с `source`; `UserPromptSubmit` пишет `prompt` и переводит в `working`; `Stop` пишет `result` и переводит в `idle`; `StopFailure` и `Interrupt` → `idle` (FR-026); `Notification` с `permission_prompt` → `waiting_permission`, с `elicitation_dialog` или `agent_needs_input` → `waiting_input`; `SessionEnd` с `reason` `clear` или `resume` закрывает разговор, сессия остаётся живой под прежним именем (FR-025, SC-009), с другим `reason` → `ended`; неизвестный `event` → `notice` «формат изменился» с `cc_version` (FR-022); событие без предшествующего `SessionStart` создаёт сессию; `at` берётся у hook, а не у времени приёма.
+- [ ] T013 [P] [US1] Написать `M/tests/test_tools.py` для чтения: формы ответов `list_sessions`, `read_messages`, `session_activity`, `get_message`, `search`, `status` по `contracts/duet-tools.md`; `read_messages` отдаёт не больше 3 последних событий на сессию, текст до 500 символов с `truncated`, счёт `more` и сдвигает курсор за все непрочитанные (FR-005, SC-003); `search` находит кириллицу без учёта регистра, отдаёт до 10 совпадений по 300 символов, `total`, фильтры `session`, `since`, `until` и не падает на запросе с синтаксисом FTS (`"`, `*`, `NEAR`, `-`) (FR-023); каждый вызов пишет строку `access_log` без текста (FR-029).
+
+### Implementation for User Story 1
+
+- [ ] T014 [US1] Реализовать обработчик `observe` в `M/duet_mailbox/intake.py` по T012: текст события проходит `redact` до записи; при `RedactionError` пишется пометка из T005; `UserPromptSubmit` и `SessionEnd` вызывают отмену ожидателя сессии (точка расширения, её наполняет T029); `last_activity` и `state_since` обновляются.
+- [ ] T015 [US1] Реализовать в `M/duet_mailbox/tools.py` `list_sessions(include_ended=False)` (живые и завершённые за 2 часа, без текстов, `unread` по курсору; FR-003), `read_messages(session=None)` и `session_activity(name, limit=10, before_id=None)` (FR-005, FR-006).
+- [ ] T016 [US1] Реализовать в `M/duet_mailbox/tools.py` `get_message(id)` (полный текст, неизвестный id → `event_not_found`) и `search(query, session=None, since=None, until=None)`: каждое слово запроса — отдельная фраза FTS5 в двойных кавычках, внутренние кавычки удваиваются; `snippet()` до 300 символов; новые первыми (FR-023, SC-008).
+- [ ] T017 [US1] Реализовать `status()` в `M/duet_mailbox/tools.py`: `version`, `last_event_at`, счёт сессий по состояниям, `spool_bytes`, `journal_events`, `last_external_call_at`, `write_error` (FR-017, FR-029). Тексты ответов инструментов — на русском, имена полей — латиницей.
+- [ ] T018 [US1] Обернуть каждый инструмент в `M/duet_mailbox/tools.py` записью `access_log`: `at`, `tool`, `target`, `text_len`, `client_ip` из контекста T009, `outcome` (FR-029).
+- [ ] T019 [US1] Реализовать очистку в `M/duet_mailbox/store.py` и тест в `M/tests/test_store.py`: раз в час удаляются `events` старше 30 суток вместе со строками FTS, `messages` в конечном статусе и `access_log` старше 30 суток, `sessions` в `ended`/`lost` без событий; событие 29-дневной давности остаётся (FR-011, SC-007). `meta.last_purge` хранит время прохода.
+- [ ] T020 [US1] Установить почтовый ящик локально: `python3 M/duetctl.py install --no-tunnel`, затем `python3 M/duetctl.py status`. Ожидается: сокет отвечает, права `0700`/`0600`, `git -C ~/.claude status --porcelain` пуст по каталогу состояния (`quickstart.md` §2).
+- [ ] T021 [US1] **Основная сессия.** Добавить в `settings.json` девять записей hooks из `contracts/settings-hooks.md` одной правкой Edit (FR-021); существующие записи не трогаются. Подкоманды `deliver` и `wait` к этому моменту выходят с кодом 0 (T008), а T031 меняет только `hook.py`, поэтому регистрация безопасна до US2, и вторая правка `settings.json` не нужна. Сразу после записи: `python3 -I ~/.claude/hooks/harness_selftest.py` не сообщает `FAILED`, а новая сессия появляется в `list_sessions` за ≤ 5 с (SC-001).
+- [ ] T022 [US1] Дописать в `M/duetctl.py` и `M/tests/test_duetctl.py` named tunnel. `install` без `--no-tunnel` пишет `cloudflared.yml` в каталоге состояния: `tunnel`, `credentials-file`, ingress `hostname: <host>`, `path: ^/duet(/.*)?$` → `http://127.0.0.1:<port>`, последним правилом — `service: http_status:404` (FR-015). Затем пишет `~/Library/LaunchAgents/local.claude.duet-tunnel.plist` (`cloudflared tunnel --config <yml> run`). `tunnel-off` делает `bootout` только tunnel-agent и не трогает журнал (FR-016). `status` проверяет снаружи `GET https://<host>/duet` с Mac: ответ `403` с заголовками Cloudflare (`server: cloudflare`, `cf-ray`) → «WAF: на месте (403)», любой другой ответ → «WAF: НЕТ (<что ответило>)» (FR-028).
+- [ ] T023 [US1] **Основная сессия, Playwright** (свой tab; аккаунт Cloudflare автора, профиль уже вошёл). Существующие tunnels не трогать.
+  1. `cloudflared tunnel login`: открыть напечатанный URL в Playwright и разрешить зону хоста почтового ящика.
+  2. `cloudflared tunnel create duet-mailbox`, затем `cloudflared tunnel route dns duet-mailbox <host>`.
+  3. В панели зоны проверить, сколько custom rules WAF допускает тариф и сколько занято. Места нет → стоп и вопрос автору. Есть → добавить правило `(http.host eq "<host>" and not ip.src in {160.79.104.0/21 153.61.208.0/20})` с действием Block (FR-014, `research.md` R8).
+  4. `python3 M/duetctl.py install --host <host>`, затем `status` → «WAF: на месте (403)».
+
+  Хост и имя аккаунта Cloudflare не пишутся ни в один отслеживаемый файл; хост уже закрыт записью в `private/denylist.tsv` (проверено 2026-12-18, FR-018). Расхождение формы ответа WAF с ожидаемым в T022 правится в T022, а не обходится здесь.
+
+**Checkpoint**: Duet видит все интерактивные сессии автора локально и через публичный вход; connector добавляет автор (T038)
+
+---
+
+## Phase 4: User Story 2 - Duet отправляет сообщение в сессию (Priority: P2)
+
+**Goal**: `send` доставляет сообщение работающей сессии в конце хода, простаивающей — пробуждением, не больше одного раза, с рамкой происхождения
+
+**Independent Test**: `send` простаивающей и работающей сессии; обе выполняют сообщение, ответ виден в `read_messages` с `reply_to` (`quickstart.md` §4)
+
+### Tests for User Story 2 ⚠️
+
+- [ ] T024 [P] [US2] Дописать в `M/tests/test_intake.py` сценарии `deliver`: очередь забирается одним `UPDATE … WHERE session = ? AND status = 'queued' RETURNING …` с `claimed_by = 'stop'`; при `stop_hook_active: true` сообщения не отдаются; доставленное сообщение пишется событием `from_duet` после вырезания секретов, а сессии ставится `awaiting_reply` = id последнего сообщения порции; следующий `result` этой сессии получает `reply_to` и сбрасывает `awaiting_reply` (FR-008); `result_text` записывается как `result` того же `Stop`. Два конкурирующих `deliver` одной сессии получают сообщение ровно один раз.
+- [ ] T025 [P] [US2] Дописать в `M/tests/test_intake.py` сценарии `wait`: новый ожидатель сессии повышает `waiters.generation`, прежний получает `{"superseded": true}` (FR-024); `UserPromptSubmit` или `SessionEnd` сессии → `{"cancel": true}`; `send` простаивающей сессии с ожидателем отдаёт всю очередь одной порцией с `claimed_by = 'waiter'` и переводит сессию в `working`; `send` работающей сессии оставляет сообщение в очереди, а ожидатель не отвечает, пока сессия не перешла в `idle`; при переходе в `idle` с непустой очередью ожидатель отвечает.
+- [ ] T026 [P] [US2] Дописать в `M/tests/test_tools.py` `send`: `session_not_found`, `session_not_running` для `ended` и `lost` (FR-009), `text_too_long` от 8001 символа, 31-я отправка за 60 с на все сессии → `rate_limited`, отсчёт по `messages.created_at` переживает перезапуск (FR-030); описание инструмента содержит текст FR-020 из `contracts/duet-tools.md`. Сообщения сессии, ушедшей в `ended` или `lost` с непустой очередью, получают `undelivered`; `read_messages` показывает каждое один раз в `undelivered` и ставит `reported_at` (FR-009).
+- [ ] T027 [P] [US2] Дописать в `M/tests/test_hook.py` `deliver`: непустой ответ → stdout `{"decision": "block", "reason": "Сообщение автора через Duet:\n…"}`, несколько сообщений — одним текстом через пустую строку; пустой — пустой stdout; почтовый ящик недоступен → `result_text` в spool, выход 0 за ≤ 300 мс; поддельный сервер молчит → выход 0 за ≤ 2 с (FR-012).
+- [ ] T028 [P] [US2] Дописать в `M/tests/test_hook.py` `wait`: `messages` → текст с рамкой в stderr, код 2; `superseded` и `cancel` → код 0; процесс `CLAUDE_PID` умер → код 0 не позже чем через 30 с; почтовый ящик закрыл соединение или недоступен, а процесс жив → переподключение раз в 10 с; срок 86 000 с (в тесте — через переменную `DUET_HOOK_WAIT_DEADLINE`) → код 0.
+
+### Implementation for User Story 2
+
+- [ ] T029 [US2] Реализовать в `M/duet_mailbox/intake.py` обработчики `deliver` и `wait` по T024–T025 и наполнить точку отмены ожидателя из T014. Ожидатели живут в памяти почтового ящика по сессии, `waiters` хранит поколение. Порция сообщений в ответе ожидателю и в `deliver` — одна на сессию (FR-024).
+- [ ] T030 [US2] Реализовать `send(to, text)` в `M/duet_mailbox/tools.py` по T026 и перевод очереди в `undelivered` при `ended` и `lost` в `M/duet_mailbox/sessions.py`. После вставки `send` будит ожидатель простаивающей сессии и возвращает `{"message_id", "status": "queued", "session_state"}`. Описание инструмента для модели — дословно из `contracts/duet-tools.md` (FR-020).
+- [ ] T031 [US2] Реализовать подкоманды `deliver` и `wait` в `M/hook.py` по T027–T028; рамка «Сообщение автора через Duet:» — одна константа для обеих (FR-008, `research.md` R4).
+
+**Checkpoint**: US1 и US2 работают; сообщение доходит до простаивающей сессии за ≤ 15 с (SC-004)
+
+---
+
+## Phase 5: User Story 3 - Сбой почтового ящика не мешает работе (Priority: P3)
+
+**Goal**: события простоя почтового ящика не теряются, сессии не замедляются, Duet видит сбой
+
+**Independent Test**: остановить почтовый ящик, поработать в сессии, запустить снова — ход не медленнее, события простоя в журнале за ≤ 1 мин (`quickstart.md` §6)
+
+### Tests for User Story 3 ⚠️
+
+- [ ] T032 [P] [US3] Написать `M/tests/test_spool.py`: файлы spool забираются при старте и раз в 60 с; сначала `<имя>.1`, затем `<имя>.jsonl`; перед чтением файл атомарно переименовывается в `<имя>.taking-<время>`, поэтому строки, которые hook дописывает в это время, уходят в новый файл и не теряются; строка `deliver` из spool записывается только как `result` и очередь не забирает; `<имя>.lost` даёт `notice` «потеряно N событий» (FR-013); принятые файлы удаляются; неразборная строка пропускается с `notice`, остальные принимаются; `StoreWriteError` оставляет файл на месте до следующего прохода.
+
+### Implementation for User Story 3
+
+- [ ] T033 [US3] Реализовать `M/duet_mailbox/spool.py` по T032 и подключить его к планировщику `M/server.py` (T010): события идут через тот же обработчик `observe`, что и сокет, с `at` из строки spool. `status.spool_bytes` считает размер каталога `spool/` (FR-017).
+- [ ] T034 [US3] Проверить деградацию по `quickstart.md` §6 на установленном почтовом ящике: `launchctl bootout gui/$(id -u)/local.claude.duet-mailbox`, ход в живой сессии без ошибок и без заметной задержки, строки в `spool/`; `launchctl bootstrap` → события простоя в `read_messages` за ≤ 1 мин, `spool/` пуст (SC-005); `python3 M/duetctl.py tunnel-off` → внешний вызов получает ошибку недоступности, журнал растёт.
+
+**Checkpoint**: все три story работают независимо
+
+---
+
+## Phase 6: Polish & Cross-Cutting Concerns
+
+**Purpose**: документы, проверки публичного репозитория, приёмка
+
+- [ ] T035 [P] Написать `M/README.md` по образцу `mcp/playwright/README.md`: где лежат код и состояние, `install`/`uninstall`/`rotate-token`/`status`/`tunnel-off`, что делает автор в Cloudflare и в Duet, хост — только алиасом `duet-mailbox.example.com`. Отдельный раздел «Утечка токена» по FR-031: `tunnel-off` → `rotate-token` → поиск в `access_log` и в событиях `from_duet` после времени утечки → новый токен в connector. Обоснования не копировать — ссылки на `specs/023-duet-mailbox/spec.md` и `research.md` (constitution III).
+- [ ] T036 Добавить в корневой `CLAUDE.md` раздел рядом с §Playwright MCP: hooks почтового ящика Duet стоят в общем `settings.json` и работают в каждой сессии; правку их записей делает основная сессия; эксплуатация — `mcp/duet-mailbox/README.md`. Только то, что не видно из кода; хост — алиасом. Добавить в `.claude/CLAUDE.md` §What to open when you touch what строку: изменение `mcp/duet-mailbox/` или протокола hook → `mcp/duet-mailbox/README.md` и `specs/023-duet-mailbox/contracts/`.
+- [ ] T037 Проверить SC-011 и FR-018: `git -C ~/.claude check-ignore -q duet-mailbox/mailbox.db` проходит; `git -C ~/.claude status --porcelain` не показывает ничего из каталога состояния; `python3 githooks/leakscan.py tree .` из `~/.claude` проходит без срабатываний (список алиасов и значения ключей — `githooks/README.md`); каждый коммит фичи прошёл `githooks/` без срабатываний.
+- [ ] T038 Приёмка по `quickstart.md` §3–§5 и §7 на установленной системе, основной сессией: обзор двух сессий под разными аккаунтами cswap, `claude -p` и субагент не попадают в журнал, `/clear` сохраняет имя (5 из 5), доставка (20 попыток: 0 повторов, 0 потерь), отказы `401`/`421`/`404`/`403`, вырезание секретов и `gitleaks` вне PATH. Connector в Duet добавляет автор (API key `Authorization: Bearer`, токен из `rotate-token`); после этого — вопрос Duet «чем я занят». Если вызовы Duet режет WAF, решение о фильтре по IP — за автором (spec §Assumptions).
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: T001 → T002.
+- **Foundational (Phase 2)**: T003 → T004 → {T006, T007}; T005, T008, T009 параллельно с T004; T010 после T002–T009; T011 после T002.
+- **US1 (Phase 3)**: после Phase 2. T012–T013 → T014–T019 → T020 → T021 → T022 → T023.
+- **US2 (Phase 4)**: после T014 и T021. T024–T028 → T029 → T030 → T031.
+- **US3 (Phase 5)**: после T010 и T014; не зависит от US2.
+- **Polish (Phase 6)**: после всех stories; T038 — последней.
+
+### User Story Dependencies
+
+- **US1 (P1)**: только Foundational.
+- **US2 (P2)**: смысл имеет поверх US1 (сообщение без наблюдения не видно Duet); код зависит от обработчика `observe` (T014) и регистрации hooks (T021).
+- **US3 (P3)**: от US1 нужен обработчик `observe` (T014); от US2 не зависит.
+
+### Within Each User Story
+
+- Тесты пишутся первыми и падают до реализации.
+- `store` → `sessions`/`intake` → `tools` → `server` → установка.
+- Задачи основной сессии (T021, T023) не отдаются субагенту.
+
+### Parallel Opportunities
+
+- Phase 2: T005 (`redact`), T008 (`hook`), T009 (`http`) — разные файлы, без общей зависимости, кроме T002.
+- US1: T012 и T013.
+- US2: T024–T028 — тесты в разных файлах или разных классах одного файла; реализация последовательна.
+- US3 можно вести параллельно с US2 после T014.
+
+---
+
+## Parallel Example: Phase 2
+
+```bash
+Task: "T005 test_redact.py + redact.py"
+Task: "T008 test_hook.py + hook.py (common part)"
+Task: "T009 test_http.py + http.py"
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First (User Story 1 Only)
+
+1. Phase 1 и Phase 2.
+2. Phase 3 до T021 — Duet-наблюдение локально; T022–T023 — публичный вход.
+3. **STOP and VALIDATE**: `quickstart.md` §2–§3.
+
+### Incremental Delivery
+
+1. Setup + Foundational → hook безопасен, сервер под launchd.
+2. US1 → журнал и чтение; регистрация hooks одной правкой.
+3. US2 → отправка; hook подхватывается живыми сессиями без перерегистрации (R2).
+4. US3 → приём spool и проверка деградации.
+5. Polish → документы и приёмка.
+
+---
+
+## Notes
+
+- Коммит — на каждую задачу или связную группу, в `main` (constitution I).
+- Регистрация hooks — одна правка `settings.json` (T021); повторная правка нужна, только если меняется команда или набор событий.
+- Действия автора вне репозитория: connector в Duet (T038), решение о фильтре по IP при приёмке, место под правило WAF, если его нет (T023).
