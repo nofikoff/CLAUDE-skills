@@ -383,6 +383,11 @@ Task: "T009 test_http.py + http.py"
 - Действия автора вне репозитория: connector в Duet (T038), решение о фильтре по IP при приёмке, место под правило WAF, если его нет (T023).
 - После прогона основная сессия вносит в `data-model.md` и `contracts/hook-socket.md` то, что T014 добавил по итогам S1: `events.uid` с `INSERT OR IGNORE`, `conversations.ended_at`, spool и при ответе `internal`; в `contracts/hook-socket.md` — что вырезание после декодирования режет строки целиком (`redact.py`). По итогам S2: в `data-model.md` §State transitions — событие старше `sessions.state_since` не меняет ни состояние, ни `awaiting_reply`, ни ожидатель; в `contracts/duet-tools.md` — `read_messages(session=X)` не сдвигает общий курсор, а пометки почтового ящика приходят в `notices`; в `quickstart.md` §5 — `install --credentials`. Orchestrator пишет только `tasks.md`.
 
+## Phase 7: Convergence
+
+- [ ] T039 [US1] Закрыть расхождение SC-008 и FR-023 в `M/duet_mailbox/tools.py` (`Tools.search`): десять совпадений по 300 символов вместе с полями `id`, `session`, `at`, `kind` дают JSON около 4190 символов, а SC-008 требует не больше 4000, и теста на этот предел нет. Дописать в `M/tests/test_tools.py` тест: десять совпадений с длинными кириллическими словами, длина `json.dumps(ответ, ensure_ascii=False)` не больше 4000. Если предел превышен, укорачивать фрагменты поровну (каждый остаётся не длиннее 300 символов, FR-023), `total` не менять per SC-008 (partial)
+- [ ] T040 [US1] Сделать видимой для Duet связь `/resume` в новом процессе с историей прошлой сессии: у `SessionStart` с `source` = `resume`, чей `session_id` уже записан в `conversations` за другой сессией, `M/duet_mailbox/store.py` (`Store.observe`) и `M/duet_mailbox/intake.py` (`Observer.record`) оставляют в новой сессии `notice` «возобновлён разговор сессии <имя>» — сейчас строка `conversations` остаётся за старой сессией, ни один инструмент связь не показывает. Тест в `M/tests/test_intake.py`: два процесса (`pid` + `proc_start`) с одним `session_id`, второй стартует с `source` = `resume`, `session_activity` новой сессии содержит пометку с именем прежней; повторный `SessionStart` той же сессии второй пометки не создаёт per spec §Edge Cases (`/resume` в новом процессе) (partial)
+
 ## Session Map
 <!-- packed-for: bundle 600K -->
 
@@ -515,3 +520,6 @@ decided: the root CLAUDE.md also explains the «Сообщение автора 
 
 ### S3 — dispatch 6 (2026-12-18)
 `kind=spec-verify agent=verifier model=claude-sonnet-5-5 effort=high turns=19 minutes=4.3 input=38 cache_write=196506 cache_read=1100224 output=18107`
+
+### converge — dispatch 7 (2026-12-18)
+`kind=converge agent=verifier model=claude-sonnet-5-5 effort=high turns=19 minutes=4.6 input=38 cache_write=168853 cache_read=2064422 output=19541`
