@@ -1,6 +1,6 @@
 # ADR-060: Pair the contract sibling by origin, and its ref by the TASK number with a fallback to the integration branch
 
-> **Superseded by:** ADR-063 (partial)
+> **Superseded by:** ADR-063 (partial) · ADR-066 (partial)
 
 - **Affects:** skills/review2/scripts/contract_seam.py · skills/review2/references/common.md
 - **Related:** [specs/019-review2-contract-seam](../../specs/019-review2-contract-seam/spec.md) · [ADR-059](adr-059-review2-contract-seam-hypothesis-source.md)

@@ -135,10 +135,11 @@ class PairingTest(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()
 
-    def resolve(self, paths=("app/Http/Resources/AppResource.php",), mode="quick"):
-        return cs.resolve(self.p.own, list(paths) if paths is not None else None, mode)
+    def resolve(self, paths=("app/Http/Resources/AppResource.php",), mode="quick", base=None):
+        return cs.resolve(self.p.own, list(paths) if paths is not None else None, mode, base)
 
     def test_integration_branch_when_no_ticket(self):
+        git(self.p.own, "switch", "-q", "-c", "feature-x")
         block = self.resolve()
         self.assertTrue(block["checked"], block)
         self.assertTrue(block["active"])
@@ -187,7 +188,7 @@ class PairingTest(unittest.TestCase):
         for branch in ("fix-the-2-bugs", "from-12-to-13", "task-7-lower"):
             with self.subTest(branch=branch):
                 git(self.p.own, "switch", "-q", "-c", branch)
-                git(self.p.sib, "branch", branch)
+                git(self.p.sib, "branch", f"{branch}-client")
                 block = self.resolve()
                 self.assertEqual((block["ref"]["name"], block["ref"]["rule"]),
                                  ("main", "integration: в имени ветки нет ключа тикета"))
@@ -200,6 +201,7 @@ class PairingTest(unittest.TestCase):
         self.assertEqual((block["ref"]["name"], block["ref"]["rule"]), ("main", "integration: веток TASK-7 нет"))
 
     def test_integration_prefers_the_local_copy_of_the_base(self):
+        git(self.p.own, "switch", "-q", "-c", "feature-x")
         old = git(self.p.sib, "rev-parse", "HEAD")
         self.p.commit(self.p.sib, {"later.txt": "x"})
         git(self.p.sib, "update-ref", "refs/remotes/origin/main", old)
@@ -232,9 +234,44 @@ class PairingTest(unittest.TestCase):
         self.assertEqual((block["ref"]["name"], block["ref"]["rule"]), ("main", "integration: веток UTF-8 нет"))
 
     def test_repeated_key_is_one_key(self):
-        self.assertEqual(cs.ticket_keys(self.p.own), [])
+        self.assertEqual(cs.ticket_keys(cs.current_branch(self.p.own)), [])
         git(self.p.own, "switch", "-q", "-c", "TASK-3-TASK-3-again")
-        self.assertEqual(cs.ticket_keys(self.p.own), ["TASK-3"])
+        self.assertEqual(cs.ticket_keys(cs.current_branch(self.p.own)), ["TASK-3"])
+
+    def test_same_name_branch_is_the_pair(self):
+        git(self.p.own, "switch", "-q", "-c", "store-lookup-reason")
+        git(self.p.sib, "update-ref", "refs/remotes/origin/store-lookup-reason", "HEAD")
+        block = self.resolve(base="main")
+        self.assertEqual((block["ref"]["name"], block["ref"]["rule"]), ("origin/store-lookup-reason", "branch"))
+        git(self.p.sib, "branch", "store-lookup-reason")
+        self.assertEqual(self.resolve()["ref"]["name"], "store-lookup-reason")
+
+    def test_same_name_wins_over_the_ticket_key(self):
+        git(self.p.own, "switch", "-q", "-c", "TASK-9-export")
+        git(self.p.sib, "branch", "TASK-9-export")
+        git(self.p.sib, "branch", "TASK-9-other")
+        block = self.resolve()
+        self.assertEqual((block["ref"]["name"], block["ref"]["rule"]), ("TASK-9-export", "branch"))
+
+    def test_base_of_this_diff_before_the_integration_branch(self):
+        git(self.p.own, "switch", "-q", "-c", "feature-x")
+        # default_base takes staging first; the diff runs against main, and so does its pair.
+        git(self.p.sib, "branch", "staging")
+        for base in ("main", "origin/main"):
+            with self.subTest(base=base):
+                block = self.resolve(base=base)
+                self.assertEqual((block["ref"]["name"], block["ref"]["rule"]),
+                                 ("main", "base: в имени ветки нет ключа тикета"))
+        block = self.resolve(base="release")
+        self.assertEqual((block["ref"]["name"], block["ref"]["rule"]),
+                         ("staging", "integration: в имени ветки нет ключа тикета"))
+
+    def test_ticket_key_before_the_base(self):
+        git(self.p.own, "switch", "-q", "-c", "TASK-5-x")
+        git(self.p.sib, "branch", "TASK-5-y")
+        self.assertEqual(self.resolve(base="main")["ref"]["rule"], "ticket")
+        git(self.p.sib, "branch", "TASK-5-z")
+        self.assertEqual(self.resolve(base="main")["ref"]["rule"], "base: веток TASK-5 несколько (2)")
 
     def test_detached_head_has_no_ticket(self):
         git(self.p.own, "switch", "-q", "--detach")

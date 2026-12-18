@@ -257,11 +257,11 @@ def load_contract_module():
     return _SEAM[0]
 
 
-def contract_block(text, mode):
+def contract_block(text, mode, base=None):
     """run.json's `contract` (../references/common.md §Contract sibling), None when the repo declares no sibling."""
     top = Path(git("rev-parse", "--show-toplevel").stdout.strip())
     try:
-        return load_contract_module().resolve(top, scope_paths(text) if text is not None else None, mode)
+        return load_contract_module().resolve(top, scope_paths(text) if text is not None else None, mode, base)
     except Exception as e:  # noqa: BLE001 — FR-025: even a module that fails to load must not stop init
         return {"checked": False, "reason": f"модуль связки: {type(e).__name__}: {e}"}
 
@@ -399,7 +399,7 @@ def cmd_init(a):
     selection = select_adrs(text, a.scope)
     # null, not 0: a run started without the list was never counted (FR-016 keeps it on the old path).
     sources, reasons = trigger_counts(scope_paths(text)) if text is not None else (None, None)
-    contract = contract_block(text, a.mode)
+    contract = contract_block(text, a.mode, a.base)
 
     run_dir = run_dir_for(report)
     if run_dir.exists():
@@ -931,8 +931,11 @@ def contract_line(run, hyps, table, sibling):
     if not seam.get("active"):
         return None
     ref, sib = seam["ref"], seam["sibling"]
+    seam_mod = load_contract_module()
     rule = str(ref.get("rule", ""))
-    how = "по ключу тикета" if rule == load_contract_module().RULE_TICKET else "ветка интеграции: " + rule.split(": ", 1)[-1]
+    kind, _, note = rule.partition(": ")
+    how = {seam_mod.RULE_BRANCH: "одноимённая ветка", seam_mod.RULE_TICKET: "по ключу тикета",
+           seam_mod.RULE_BASE: f"база этого diff: {note}"}.get(kind, f"ветка интеграции: {note}")
     n = sum(1 for h in hyps if h.get("contract"))
     if n:
         here = sum(1 for r in table if r.get("contract"))

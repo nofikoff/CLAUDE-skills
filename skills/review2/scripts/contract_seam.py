@@ -20,6 +20,8 @@ SEARCH_DEPTH = 2
 COMMON_SH = Path(__file__).resolve().parents[2] / "speckit-retire" / "scripts" / "common.sh"
 SIBLING_SITE_RE = re.compile(r"(?P<name>[\w.-]+)@(?P<ref>[^\s:`'\"()]+):(?P<path>[^\s:`'\"()]+):(?P<line>[1-9]\d*)")
 RULE_TICKET = "ticket"
+RULE_BRANCH = "branch"
+RULE_BASE = "base"
 
 
 class SeamError(Exception):
@@ -175,21 +177,27 @@ def integration_branch(clone):
     return ref
 
 
-def ticket_keys(top):
-    """Every ticket key of this repo's branch name, whole (`TASK-2187`), in name order; none on a detached HEAD."""
+def current_branch(top):
+    """This repo's branch name; None on a detached HEAD."""
     branch = (git(top, "rev-parse", "--abbrev-ref", "HEAD", check=False) or "").strip()
-    if not branch or branch == "HEAD":
+    return branch if branch and branch != "HEAD" else None
+
+
+def ticket_keys(branch):
+    """Every ticket key of a branch name, whole (`TASK-2187`), in name order; none without a branch."""
+    if not branch:
         return []
     return list(dict.fromkeys(m.group(0) for m in TICKET_RE.finditer(branch)))
 
 
-def pick_ref(clone, keys):
+def pick_ref(clone, branch=None, base=None):
     """(ref record, local branch name or None) per ../references/common.md §Contract sibling, step 2.
 
     The first key the sibling has a branch for is the key: an upper-case word with a number ahead of the
     real key (`fix/UTF-8-TASK-12`) must not hide it. No key has a branch → the first one names the reason.
     """
     names = branches(clone)
+    keys = ticket_keys(branch)
     key = keys[0] if keys else None
     hits = []
     for candidate in keys:
@@ -198,7 +206,10 @@ def pick_ref(clone, keys):
         if hits:
             key = candidate
             break
-    if len(hits) == 1:
+    base_name = base[len("origin/"):] if base and base.startswith("origin/") else base
+    if branch and branch in names:
+        ref, rule = names[branch], RULE_BRANCH
+    elif len(hits) == 1:
         ref, rule = names[hits[0]], RULE_TICKET
     else:
         if not key:
@@ -207,10 +218,14 @@ def pick_ref(clone, keys):
             note = f"веток {key} нет"
         else:
             note = f"веток {key} несколько ({len(hits)})"
-        ref, rule = integration_branch(clone), f"integration: {note}"
-        # Same rule as a ticket branch: without a fetch the local copy holds at least the author's own commits.
-        if ref.startswith("origin/") and names.get(ref[len("origin/"):]) == ref[len("origin/"):]:
-            ref = ref[len("origin/"):]
+        # This diff's base, under the same name at the sibling: both sides of one change merge into one branch.
+        if base_name and base_name in names:
+            ref, rule = names[base_name], f"{RULE_BASE}: {note}"
+        else:
+            ref, rule = integration_branch(clone), f"integration: {note}"
+            # Same rule as a ticket branch: without a fetch the local copy holds at least the author's own commits.
+            if ref.startswith("origin/") and names.get(ref[len("origin/"):]) == ref[len("origin/"):]:
+                ref = ref[len("origin/"):]
     sha, _, day = git(clone, "log", "-1", "--format=%H%x09%cs", ref).strip().partition("\t")
     local = ref if not ref.startswith("origin/") and ref in names else None
     return {"name": ref, "sha": sha, "date": day, "rule": rule}, local
@@ -247,18 +262,18 @@ def dirty_paths(clone, branch, surface):
     return sorted(l[3:] for l in out.splitlines() if len(l) > 3)
 
 
-def choose(clones, keys):
-    """The clone whose refs hold exactly one ticket branch, else the first by path."""
+def choose(clones, branch, base):
+    """The clone whose refs hold this branch's pair (same name or one ticket branch), else the first by path."""
     picked = []
     for path, cd in clones:
-        ref, local = pick_ref(path, keys)
-        if ref["rule"] == RULE_TICKET:
+        ref, local = pick_ref(path, branch, base)
+        if ref["rule"] in (RULE_BRANCH, RULE_TICKET):
             return path, cd, ref, local
         picked.append((path, cd, ref, local))
     return picked[0]
 
 
-def resolve(top, scope_paths, mode):
+def resolve(top, scope_paths, mode, base=None):
     """The run.json `contract` block (../references/common.md §Contract sibling), or None when there is nothing to pair."""
     top = Path(top)
     if mode == "final":
@@ -283,7 +298,7 @@ def resolve(top, scope_paths, mode):
         clones = find_clone(top, target)
         if not clones:
             raise SeamError(f"клон {target} рядом не найден")
-        clone, cd, ref, local = choose(clones, ticket_keys(top))
+        clone, cd, ref, local = choose(clones, current_branch(top), base)
         sib = sibling_declaration(clone, ref, own_origin)
         hit = touched(scope_paths, decl["surface"])
         return {

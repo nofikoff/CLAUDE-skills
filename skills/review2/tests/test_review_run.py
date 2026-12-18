@@ -2266,9 +2266,9 @@ def confirmed(*ids):
 
 
 class SeamRenderMixin(SeamRunMixin):
-    def seam_run(self, hyps, checker, skeptic=None, mode="quick", paths=("app/Http/Resources/AppResource.php",)):
+    def seam_run(self, hyps, checker, skeptic=None, mode="quick", paths=("app/Http/Resources/AppResource.php",), extra=()):
         r = self.repo
-        r.init_paths(list(paths), mode)
+        r.init_paths(list(paths), mode, *extra)
         if mode == "quick":
             r.envelope("reader-1", reader_env(hypotheses=hyps))
             roles = [READER, CHECKER]
@@ -2444,11 +2444,23 @@ class ContractSeamReceiptTest(SeamRenderMixin, Base):
         self.assertIn(f"- **Шов:** {want[len('Шов: '):]}", self.repo.report())
 
     def test_integration_ref_and_zero_hypotheses_with_dirty_tail(self):
+        git(self.repo.path, "switch", "-q", "-c", "feature-x")
         (self.sib / "src/entities/app/api.ts").write_text("changed\n", encoding="utf-8")
         sha, day = self.sib_head()
         lines = self.receipt(self.seam_run([], []))
         self.assertIn(f"Шов: work-frontend @ main ({sha}, {day}) — ветка интеграции: в имени ветки нет ключа тикета; "
                       "гипотез 0; у соседа незакоммиченные правки: 1 файлов", lines)
+
+    def test_same_name_and_base_refs(self):
+        git(self.repo.path, "switch", "-q", "-c", "store-lookup-reason")
+        git(self.sib, "branch", "store-lookup-reason")
+        sha, day = self.sib_head()
+        self.assertIn(f"Шов: work-frontend @ store-lookup-reason ({sha}, {day}) — одноимённая ветка; гипотез 0",
+                      self.receipt(self.seam_run([], [])))
+        git(self.sib, "branch", "-q", "-m", "store-lookup-reason", "staging")
+        lines = self.receipt(self.seam_run([], [], extra=("--base", "main")))
+        self.assertIn(f"Шов: work-frontend @ main ({sha}, {day}) — база этого diff: в имени ветки нет ключа тикета; "
+                      "гипотез 0", lines)
 
     def test_unchecked_and_inactive(self):
         lines = self.receipt(self.seam_run([], [], paths=("README.md",)))

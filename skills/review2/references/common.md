@@ -200,17 +200,24 @@ its root `CLAUDE.md`; each side describes only itself:
    the parent of this repo's root whose `origin` matches; worktrees of one clone (one
    `--git-common-dir`) are one clone, named by its main checkout. A relative path in the
    declaration was rejected: from a worktree `../work-backend` leads to a checkout on `staging`.
-2. **Ref.** The ticket keys are the `<PREFIX>-<n>` in this repo's branch name, case-sensitive:
-   upper-case Latin letters and digits starting with a letter, a hyphen, a number — `TASK-2187`,
-   not `the-2` (detached HEAD has none). The key is the first of them the sibling has a branch for,
-   so `UTF-8` ahead of `TASK-12` in `fix/UTF-8-TASK-12` does not hide the real key; none has a branch →
-   the first one names the reason. The sibling's branches carrying the same key whole — not
-   the same number under another prefix; local and `origin/*`, a local branch
-   and its `origin/` copy counted once, the local one taken: exactly one → that branch. Otherwise
-   the sibling's integration branch, `default_base` of
-   `~/.claude/skills/speckit-retire/scripts/common.sh` run in the clone, its local copy when there
-   is one. Several clones → the one where a ticket branch was found, else the first by path.
-   `init` never fetches: what is not in the clone's refs is not checked.
+2. **Ref.** The sibling's branches are local and `origin/*`, a local branch and its `origin/` copy
+   counted once, the local one taken. The first rule that yields a branch picks it
+   ([ADR-066](../../../docs/adr/adr-066-review2-sibling-ref-same-name-then-diff-base.md)):
+   1. **Same name** — the sibling has a branch named exactly as this repo's (detached HEAD has none).
+   2. **Ticket key** — the keys are the `<PREFIX>-<n>` in this repo's branch name, case-sensitive:
+      upper-case Latin letters and digits starting with a letter, a hyphen, a number — `TASK-2187`,
+      not `the-2`. The key is the first of them the sibling has a branch for, so `UTF-8` ahead of
+      `TASK-12` in `fix/UTF-8-TASK-12` does not hide the real key; none has a branch → the first one
+      names the reason. The sibling's branches carrying the same key whole — not the same number
+      under another prefix: exactly one → that branch.
+   3. **This diff's base** — `init`'s `--base` without `origin/`, when the sibling has a branch of
+      that name.
+   4. **Integration branch** — `default_base` of `~/.claude/skills/speckit-retire/scripts/common.sh`
+      run in the clone, its local copy when there is one.
+
+   Rules 3 and 4 carry the reason rule 2 failed. Several clones → the one where rule 1 or 2 found a
+   branch, else the first by path. `init` never fetches: what is not in the clone's refs is not
+   checked.
 3. **Mutual reference.** The sibling's `CLAUDE.md` is read at the chosen sha (`git show`); its own
    line must parse and name this repo's origin.
 4. **Active.** The seam is active when a scope path matches this side's `surface`; inactive, no
@@ -232,7 +239,7 @@ The block `run.json` → `contract` — `init` writes it, `render` only reads it
 | `reason` | string | with `checked: false` |
 | `active` | bool | with `checked: true`; `false` — the scope missed `surface` |
 | `sibling` | `{name, origin, clone, common_dir}` | with `checked: true` |
-| `ref` | `{name, sha, date, rule}` | `rule` is `ticket` or `integration`, the latter with its reason (no branch, several branches, no key) |
+| `ref` | `{name, sha, date, rule}` | `rule` is `branch`, `ticket`, `base` or `integration`, the last two with the reason the ticket key failed (no branch, several branches, no key) |
 | `own_surface`, `sibling_surface` | list of globs | with `checked: true` |
 | `own_contract`, `sibling_contract` | list | when the line has the field |
 | `dirty_paths` | sibling paths | empty when clean |

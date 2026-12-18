@@ -1,6 +1,7 @@
 # ADR-063: A review2 ticket key is any upper-case prefix, and the sibling ref is paired by the whole key
 
 > **Supersedes:** ADR-060 (partial) — the sibling ref is chosen by the whole ticket key of any upper-case prefix, not by the number of one prefix
+> **Superseded by:** ADR-066 (partial)
 
 - **Affects:** skills/review2/scripts/contract_seam.py · skills/review2/references/common.md
 - **Related:** [ADR-060](adr-060-review2-contract-sibling-pairing.md) · agreed in package 022 (public release of the repository)
