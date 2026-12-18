@@ -1,0 +1,220 @@
+"""Session identity, names, states and liveness (tasks.md T006, data-model.md §sessions, §State transitions)."""
+import asyncio
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from duet_mailbox import protocol, sessions  # noqa: E402
+from duet_mailbox.store import Store  # noqa: E402
+
+AT = "2026-12-18T21:00:00.000+00:00"
+LATER = "2026-12-18T21:05:00.000+00:00"
+START = "Fri Dec 18 21:00:00 2026"
+
+
+def dead_pid() -> int:
+    child = subprocess.Popen(["/usr/bin/true"])
+    child.wait()
+    return child.pid
+
+
+class SessionCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="duet-sessions-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.store = Store.open(self.tmp / "mailbox.db")
+        self.addCleanup(self.store.close)
+
+    def ensure(self, pid=101, proc_start=START, cwd="/Users/x/proj", **kwargs):
+        return sessions.ensure_session(self.store, pid=pid, proc_start=proc_start, cwd=cwd, at=AT, **kwargs)
+
+
+class NameTest(SessionCase):
+    def test_name_is_cwd_basename_and_three_hex_of_the_process_identity(self):
+        session, created = self.ensure()
+        digest = hashlib.sha1(f"101:{START}".encode()).hexdigest()
+        self.assertTrue(created)
+        self.assertEqual(session.name, f"proj-{digest[:3]}")
+
+    def test_a_taken_name_moves_to_the_next_three_hex(self):
+        digest = hashlib.sha1(f"102:{START}".encode()).hexdigest()
+        candidates = list(sessions.name_candidates("/a/proj", 102, START))
+        self.assertEqual(candidates[:2], [f"proj-{digest[0:3]}", f"proj-{digest[3:6]}"])
+        self.store.ensure_session(pid=999, proc_start="other", cwd="/a/x", at=AT, names=[candidates[0]])
+        session, _ = self.ensure(pid=102, cwd="/a/proj")
+        self.assertEqual(session.name, candidates[1])
+
+    def test_name_does_not_change_for_a_known_session(self):
+        first, _ = self.ensure(cwd="/Users/x/proj")
+        again, created = self.ensure(cwd="/Users/x/elsewhere")
+        self.assertFalse(created)
+        self.assertEqual((again.id, again.name), (first.id, first.name))
+
+    def test_root_cwd_still_gives_a_name(self):
+        session, _ = self.ensure(cwd="/")
+        self.assertRegex(session.name, r"^session-[0-9a-f]{3}$")
+
+    def test_trailing_slash_is_ignored(self):
+        session, _ = self.ensure(cwd="/Users/x/proj/")
+        self.assertTrue(session.name.startswith("proj-"))
+
+
+class IdentityTest(SessionCase):
+    def test_one_process_is_one_session(self):
+        first, _ = self.ensure()
+        second, created = self.ensure()
+        self.assertFalse(created)
+        self.assertEqual(first.id, second.id)
+
+    def test_a_reused_pid_with_another_start_time_is_a_new_session(self):
+        first, _ = self.ensure()
+        second, created = self.ensure(proc_start="Sat Dec 19 08:00:00 2026")
+        self.assertTrue(created)
+        self.assertNotEqual(first.id, second.id)
+        self.assertNotEqual(first.name, second.name)
+
+    def test_concurrent_first_events_create_one_session(self):
+        async def race():
+            return await asyncio.gather(*(asyncio.to_thread(self.ensure) for _ in range(12)))
+
+        results = asyncio.run(race())
+        self.assertEqual({session.id for session, _ in results}, {results[0][0].id})
+        self.assertEqual(sum(created for _, created in results), 1)
+
+    def test_a_new_session_starts_idle_with_its_fields(self):
+        session, _ = self.ensure(title="Импорт", account="work")
+        self.assertEqual((session.state, session.state_since, session.last_activity), ("idle", AT, AT))
+        self.assertEqual((session.title, session.account, session.cwd), ("Импорт", "work", "/Users/x/proj"))
+
+
+class TransitionTableTest(unittest.TestCase):
+    def check(self, current, event, expected, detail=None):
+        self.assertEqual(sessions.next_state(current, event, detail), expected, (current, event, detail))
+
+    def test_session_start(self):
+        for current in ("idle", "working", "waiting_permission", "waiting_input"):
+            self.check(current, "SessionStart", None if current == "idle" else "idle")
+
+    def test_turn_starts(self):
+        self.check("idle", "UserPromptSubmit", "working")
+        self.check("idle", sessions.DELIVERED, "working")
+        self.check("working", "UserPromptSubmit", None)
+        self.check("waiting_permission", "UserPromptSubmit", "working")
+        self.check("waiting_input", "UserPromptSubmit", "working")
+
+    def test_turn_ends(self):
+        for event in ("Stop", "StopFailure", "Interrupt"):
+            for current in ("working", "waiting_permission", "waiting_input"):
+                self.check(current, event, "idle")
+            self.check("idle", event, None)
+
+    def test_notifications(self):
+        self.check("working", "Notification", "waiting_permission", {"notification_type": "permission_prompt"})
+        self.check("working", "Notification", "waiting_input", {"notification_type": "elicitation_dialog"})
+        self.check("working", "Notification", "waiting_input", {"notification_type": "agent_needs_input"})
+        self.check("waiting_input", "Notification", "waiting_permission", {"notification_type": "permission_prompt"})
+        self.check("working", "Notification", None, {"notification_type": "idle_prompt"})
+        self.check("idle", "Notification", None, {"notification_type": "permission_prompt"})
+
+    def test_session_end(self):
+        for reason in ("clear", "resume"):
+            self.check("working", "SessionEnd", None, {"reason": reason})
+        for current in ("idle", "working", "waiting_input"):
+            self.check(current, "SessionEnd", "ended", {"reason": "logout"})
+        self.check("idle", "SessionEnd", "ended")
+
+    def test_terminal_states_never_change(self):
+        for current in ("ended", "lost"):
+            for event in ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", sessions.DELIVERED):
+                self.check(current, event, None)
+
+    def test_unknown_event_changes_nothing(self):
+        self.check("working", "SomethingNew", None)
+
+
+class ApplyEventTest(SessionCase):
+    def test_state_change_is_persisted_with_its_time(self):
+        session, _ = self.ensure()
+        self.assertEqual(sessions.apply_event(self.store, session.id, "UserPromptSubmit", None, LATER),
+                         ("idle", "working"))
+        row = self.store.session(session.id)
+        self.assertEqual((row.state, row.state_since, row.last_activity), ("working", LATER, LATER))
+
+    def test_no_change_still_moves_last_activity_but_not_state_since(self):
+        session, _ = self.ensure()
+        sessions.apply_event(self.store, session.id, "Stop", None, LATER)
+        row = self.store.session(session.id)
+        self.assertEqual((row.state, row.state_since, row.last_activity), ("idle", AT, LATER))
+
+    def test_an_older_event_does_not_move_last_activity_back(self):
+        session, _ = self.ensure()
+        sessions.apply_event(self.store, session.id, "UserPromptSubmit", None, LATER)
+        sessions.apply_event(self.store, session.id, "Notification", {"notification_type": "x"}, AT)
+        self.assertEqual(self.store.session(session.id).last_activity, LATER)
+
+    def test_end_records_time_and_reason(self):
+        session, _ = self.ensure()
+        sessions.apply_event(self.store, session.id, "SessionEnd", {"reason": "logout"}, LATER)
+        row = self.store.session(session.id)
+        self.assertEqual((row.state, row.ended_at, row.end_reason), ("ended", LATER, "logout"))
+
+    def test_clear_keeps_the_session_alive(self):
+        session, _ = self.ensure()
+        sessions.apply_event(self.store, session.id, "UserPromptSubmit", None, AT)
+        sessions.apply_event(self.store, session.id, "SessionEnd", {"reason": "clear"}, LATER)
+        row = self.store.session(session.id)
+        self.assertEqual((row.state, row.ended_at), ("working", None))
+
+
+class LivenessTest(SessionCase):
+    def test_proc_start_of_a_live_and_a_dead_process(self):
+        start = protocol.proc_start(os.getpid())
+        self.assertRegex(start, r"^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4}$")
+        self.assertNotIn("  ", start)
+        self.assertIsNone(protocol.proc_start(dead_pid()))
+
+    def test_dead_process_and_reused_pid_are_lost_the_live_one_stays(self):
+        me = os.getpid()
+        live, _ = self.ensure(pid=me, proc_start=protocol.proc_start(me))
+        dead, _ = self.ensure(pid=dead_pid())
+        reused, _ = self.ensure(pid=me, proc_start="Mon Jan  1 00:00:00 2001")
+        lost = sessions.check_liveness(self.store, at=LATER)
+        self.assertEqual(sorted(lost), sorted([dead.id, reused.id]))
+        self.assertEqual(self.store.session(live.id).state, "idle")
+        for session in (dead, reused):
+            row = self.store.session(session.id)
+            self.assertEqual((row.state, row.state_since, row.ended_at), ("lost", LATER, LATER))
+
+    def test_whitespace_in_the_stored_start_time_does_not_matter(self):
+        me = os.getpid()
+        padded = protocol.proc_start(me).replace(" ", "  ") + "  "
+        session, _ = self.ensure(pid=me, proc_start=padded)
+        self.assertEqual(sessions.check_liveness(self.store, at=LATER), [])
+        self.assertEqual(self.store.session(session.id).state, "idle")
+
+    def test_ended_sessions_are_not_checked(self):
+        session, _ = self.ensure(pid=dead_pid())
+        sessions.apply_event(self.store, session.id, "SessionEnd", {"reason": "logout"}, AT)
+        self.assertEqual(sessions.check_liveness(self.store, at=LATER), [])
+        self.assertEqual(self.store.session(session.id).state, "ended")
+
+    def test_a_failing_ps_marks_nothing_lost(self):
+        session, _ = self.ensure(pid=dead_pid())
+
+        def broken(pid):
+            raise protocol.ProcessCheckError("ps failed")
+
+        with self.assertLogs("duet_mailbox.sessions", level="WARNING"):
+            self.assertEqual(sessions.check_liveness(self.store, at=LATER, proc_start=broken), [])
+        self.assertEqual(self.store.session(session.id).state, "idle")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,11 +6,12 @@ tools call them through `asyncio.to_thread`, so a slow write never stalls the so
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import os
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from .protocol import clip_text, utc_now
@@ -18,7 +19,28 @@ from .protocol import clip_text, utc_now
 SCHEMA_VERSION = 1
 DEFAULT_BUSY_TIMEOUT_MS = 1000
 SESSION_STATES = ("idle", "working", "waiting_permission", "waiting_input", "ended", "lost")
+TERMINAL_STATES = ("ended", "lost")
 EVENT_KINDS = ("prompt", "result", "from_duet", "notice")
+
+
+@dataclasses.dataclass(frozen=True)
+class SessionRow:
+    id: int
+    pid: int
+    proc_start: str
+    name: str
+    title: str | None
+    cwd: str
+    account: str | None
+    state: str
+    state_since: str
+    last_activity: str
+    ended_at: str | None
+    end_reason: str | None
+    awaiting_reply: int | None
+
+
+_SESSION_SELECT = f"SELECT {', '.join(field.name for field in dataclasses.fields(SessionRow))} FROM sessions"
 
 
 def _in(values: tuple[str, ...]) -> str:
@@ -258,3 +280,65 @@ class Store:
                    conversation: str | None = None) -> int:
         """`session` None: a notice of the mailbox itself (replaced database, failed write)."""
         return self.add_event(session=session, kind="notice", text=text, at=at, conversation=conversation)
+
+    # --- sessions -------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _session_where(conn: sqlite3.Connection, where: str, args: tuple) -> SessionRow | None:
+        row = conn.execute(f"{_SESSION_SELECT} WHERE {where}", args).fetchone()
+        return SessionRow(*row) if row else None
+
+    def ensure_session(self, *, pid: int, proc_start: str, cwd: str, names: Iterable[str], at: str,
+                       title: str | None = None, account: str | None = None) -> tuple[SessionRow, bool]:
+        """The session of process (pid, proc_start), created idle under the first free name; (row, created)."""
+        with self._writing() as conn:
+            known = self._session_where(conn, "pid = ? AND proc_start = ?", (pid, proc_start))
+            if known is not None:
+                return known, False
+            name = next((candidate for candidate in names
+                         if conn.execute("SELECT 1 FROM sessions WHERE name = ?", (candidate,)).fetchone() is None),
+                        None)
+            if name is None:
+                raise StoreError("every candidate name is taken")
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO sessions (pid, proc_start, name, title, cwd, account, state, state_since, "
+                "last_activity) VALUES (?, ?, ?, ?, ?, ?, 'idle', ?, ?)",
+                (pid, proc_start, name, title, cwd, account, at, at))
+            row = self._session_where(conn, "pid = ? AND proc_start = ?", (pid, proc_start))
+            if row is None:
+                raise StoreError(f"session {pid} was neither inserted nor found")
+            return row, cur.rowcount == 1
+
+    def session(self, session: int) -> SessionRow | None:
+        with self._lock:
+            return self._session_where(self._conn, "id = ?", (session,))
+
+    def live_sessions(self) -> list[SessionRow]:
+        with self._lock:
+            rows = self._conn.execute(
+                f"{_SESSION_SELECT} WHERE state NOT IN ({_in(TERMINAL_STATES)}) ORDER BY id").fetchall()
+        return [SessionRow(*row) for row in rows]
+
+    def transition(self, session: int, decide: Callable[[str], str | None], *, at: str,
+                   end_reason: str | None = None, activity: bool = True) -> tuple[str, str]:
+        """Move the session to `decide(current state)` (None: stay); (before, after).
+
+        `decide` runs inside the write transaction, so two events of one session cannot both read the same
+        state. `activity`: the change comes from an event of the session, which moves last_activity forward.
+        """
+        with self._writing() as conn:
+            row = conn.execute("SELECT state FROM sessions WHERE id = ?", (session,)).fetchone()
+            if row is None:
+                raise KeyError(session)
+            before = row[0]
+            after = decide(before) or before
+            if after != before:
+                terminal = after in TERMINAL_STATES
+                conn.execute(
+                    "UPDATE sessions SET state = ?, state_since = ?, "
+                    "ended_at = CASE WHEN ? THEN ? ELSE ended_at END, "
+                    "end_reason = CASE WHEN ? = 'ended' THEN ? ELSE end_reason END WHERE id = ?",
+                    (after, at, terminal, at, after, end_reason, session))
+            if activity:
+                conn.execute("UPDATE sessions SET last_activity = MAX(last_activity, ?) WHERE id = ?", (at, session))
+            return before, after
