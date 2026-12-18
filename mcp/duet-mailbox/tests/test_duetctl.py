@@ -4,8 +4,10 @@ Each case runs duetctl.py as the author would, in its own process, with HOME, DU
 (DUETCTL_LAUNCHCTL) and pbcopy (DUETCTL_PBCOPY) replaced: nothing reaches the real launchd, clipboard or
 state directory. Python 3.9 syntax: duetctl.py runs on the system interpreter.
 """
+import contextlib
 import dataclasses
 import http.server
+import io
 import json
 import os
 import plistlib
@@ -18,6 +20,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -211,6 +214,197 @@ class UninstallTest(DuetctlCase):
         self.run_ctl("uninstall")
 
 
+HOST = "duet-mailbox.example.com"
+TUNNEL_ID = "6f1c2b9e-1d2c-4f3a-9b8e-0a1b2c3d4e5f"
+REAL_CLOUDFLARED = shutil.which("cloudflared", path="/opt/homebrew/bin:/usr/local/bin")
+
+
+class TunnelCase(DuetctlCase):
+    def setUp(self):
+        super().setUp()
+        cloudflared_dir = self.home / ".cloudflared"
+        cloudflared_dir.mkdir()
+        self.credentials = cloudflared_dir / (TUNNEL_ID + ".json")
+        self.credentials.write_text(json.dumps({"AccountTag": "account", "TunnelID": TUNNEL_ID}), encoding="utf-8")
+        os.chmod(str(self.credentials), 0o400)
+        self.yml = self.state / "cloudflared.yml"
+
+    def install(self, *extra, expect=0):
+        return self.run_ctl("install", "--host", HOST, "--credentials", str(self.credentials), *extra,
+                            expect=expect)
+
+
+class TunnelInstallTest(TunnelCase):
+    """install with a tunnel (tasks.md T022, FR-015): cloudflared.yml, the tunnel agent, its launchd calls."""
+
+    def test_ingress_sends_only_duet_to_the_mailbox_and_404_to_the_rest(self):
+        self.install()
+        self.assertEqual(mode(self.yml), 0o600)
+        text = self.yml.read_text(encoding="utf-8")
+        self.assertIn(TUNNEL_ID, text)
+        self.assertIn(str(self.credentials), text)
+        if REAL_CLOUDFLARED is None:
+            self.skipTest("cloudflared is not installed: the rules are not checked by cloudflared itself")
+        env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin"}
+        cases = {f"https://{HOST}/duet": 0, f"https://{HOST}/duet/x": 0, f"https://{HOST}/duetx": 1,
+                 f"https://{HOST}/other": 1, f"https://{HOST}/": 1, "https://evil.example/duet": 1}
+        for url, rule in cases.items():
+            proc = subprocess.run([REAL_CLOUDFLARED, "tunnel", "--config", str(self.yml), "ingress", "rule", url],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=30)
+            out = proc.stdout.decode("utf-8", "replace")
+            self.assertIn(f"Matched rule #{rule}", out, url)
+            if rule == 0:
+                self.assertIn("service: http://127.0.0.1:8932", out)
+            else:
+                self.assertIn("http_status:404", out)
+
+    def test_tunnel_agent_runs_cloudflared_with_the_config(self):
+        self.install()
+        with open(str(self.agents / (TUNNEL_LABEL + ".plist")), "rb") as handle:
+            plist = plistlib.load(handle)
+        self.assertEqual(plist["Label"], TUNNEL_LABEL)
+        self.assertEqual(plist["ProgramArguments"],
+                         [str(self.bin / "cloudflared"), "tunnel", "--config", str(self.yml), "run"])
+        self.assertIs(plist["KeepAlive"], True)
+        for key in ("StandardOutPath", "StandardErrorPath"):
+            self.assertEqual(Path(plist[key]).parent, self.state / "logs", key)
+
+    def test_both_agents_are_loaded_and_the_tunnel_is_recorded(self):
+        self.install("--tunnel", "duet-mailbox")
+        self.assertEqual(self.launchctl_calls(), [
+            "bootout gui/{}/{}".format(UID, MAILBOX_LABEL),
+            "bootstrap gui/{} {}".format(UID, self.agents / (MAILBOX_LABEL + ".plist")),
+            "bootout gui/{}/{}".format(UID, TUNNEL_LABEL),
+            "bootstrap gui/{} {}".format(UID, self.agents / (TUNNEL_LABEL + ".plist")),
+        ])
+        settings = self.settings()
+        self.assertEqual((settings.host, settings.tunnel_name, settings.credentials_file),
+                         (HOST, "duet-mailbox", str(self.credentials)))
+
+    def test_a_later_install_keeps_the_tunnel_from_the_config(self):
+        self.install()
+        before = self.yml.read_bytes()
+        self.launchctl_log.unlink()
+        self.run_ctl("install")
+        self.assertEqual(self.yml.read_bytes(), before)
+        self.assertIn("bootstrap gui/{} {}".format(UID, self.agents / (TUNNEL_LABEL + ".plist")),
+                      self.launchctl_calls())
+
+    def test_no_tunnel_leaves_the_tunnel_alone(self):
+        self.run_ctl("install", "--no-tunnel")
+        self.assertFalse(self.yml.exists())
+        self.assertFalse((self.agents / (TUNNEL_LABEL + ".plist")).exists())
+
+    def test_a_tunnel_needs_a_host(self):
+        code, out, err = self.run_ctl("install", "--credentials", str(self.credentials), expect=None)
+        self.assertNotEqual(code, 0)
+        self.assertIn("--host", out + err)
+        self.assertFalse(self.state.exists())
+
+    def test_a_tunnel_needs_its_credentials(self):
+        code, out, err = self.run_ctl("install", "--host", HOST, expect=None)
+        self.assertNotEqual(code, 0)
+        self.assertIn("--credentials", out + err)
+        self.assertFalse((self.agents / (MAILBOX_LABEL + ".plist")).exists())
+
+    def test_credentials_without_a_tunnel_id_are_refused(self):
+        os.chmod(str(self.credentials), 0o600)
+        self.credentials.write_text("{}", encoding="utf-8")
+        code, out, err = self.install(expect=None)
+        self.assertNotEqual(code, 0)
+        self.assertIn("TunnelID", out + err)
+        self.assertFalse(self.yml.exists())
+
+
+class TunnelOffTest(TunnelCase):
+    def test_only_the_tunnel_agent_stops_and_the_journal_stays(self):
+        self.install()
+        journal = self.state / "mailbox.db"
+        journal.write_bytes(b"journal")
+        config_before = (self.state / "config.json").read_bytes()
+        self.launchctl_log.unlink()
+        _, out, _ = self.run_ctl("tunnel-off")
+        self.assertEqual(self.launchctl_calls(), ["bootout gui/{}/{}".format(UID, TUNNEL_LABEL)])
+        # Without its plist the agent does not come back at the next login.
+        self.assertFalse((self.agents / (TUNNEL_LABEL + ".plist")).exists())
+        self.assertTrue((self.agents / (MAILBOX_LABEL + ".plist")).exists())
+        self.assertEqual(journal.read_bytes(), b"journal")
+        self.assertEqual((self.state / "config.json").read_bytes(), config_before)
+        self.assertIn(TUNNEL_LABEL, out)
+
+    def test_tunnel_off_without_a_tunnel_succeeds(self):
+        self.extra_env["FAKE_NOT_LOADED"] = "1"
+        self.run_ctl("tunnel-off")
+
+
+class FakeEdge:
+    """The public host as the Mac reaches it: one canned answer to GET /duet."""
+
+    def __init__(self, code, headers):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def version_string(self):
+                return headers.get("Server", "BaseHTTP")
+
+            def do_GET(self):
+                self.send_response(code)
+                for key, value in headers.items():
+                    if key != "Server":
+                        self.send_header(key, value)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:{}/duet".format(self.server.server_address[1])
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class WafTest(unittest.TestCase):
+    """status checks the WAF rule from the Mac (FR-028): only a 403 from Cloudflare itself counts."""
+
+    def setUp(self):
+        import duetctl
+        self.duetctl = duetctl
+
+    def verdict(self, code, headers):
+        edge = FakeEdge(code, headers)
+        self.addCleanup(edge.stop)
+        return self.duetctl.waf_check(edge.url)
+
+    def test_a_cloudflare_403_is_the_rule_in_place(self):
+        self.assertEqual(self.verdict(403, {"Server": "cloudflare", "CF-RAY": "8f00-AMS"}),
+                         (True, "WAF: на месте (403)"))
+
+    def test_the_mailbox_answering_means_no_rule(self):
+        ok, line = self.verdict(401, {"Server": "cloudflare", "CF-RAY": "8f00-AMS", "WWW-Authenticate": "Bearer"})
+        self.assertFalse(ok)
+        self.assertEqual(line, "WAF: НЕТ (ответил почтовый ящик, 401)")
+
+    def test_a_403_not_from_cloudflare_is_not_the_rule(self):
+        ok, line = self.verdict(403, {"Server": "nginx"})
+        self.assertFalse(ok)
+        self.assertTrue(line.startswith("WAF: НЕТ (403"), line)
+
+    def test_any_other_answer_is_named(self):
+        ok, line = self.verdict(200, {"Server": "cloudflare", "CF-RAY": "8f00-AMS"})
+        self.assertFalse(ok)
+        self.assertIn("200", line)
+
+    def test_no_answer_is_not_a_verdict(self):
+        edge = FakeEdge(403, {})
+        url = edge.url
+        edge.stop()
+        ok, line = self.duetctl.waf_check(url)
+        self.assertFalse(ok)
+        self.assertTrue(line.startswith("WAF: НЕ проверен"), line)
+
+
 class RotateTokenTest(DuetctlCase):
     def setUp(self):
         super().setUp()
@@ -364,6 +558,28 @@ class StatusTest(DuetctlCase):
         self.assertNotEqual(code, 0)
         self.assertIn("0644", out)
         self.assertEqual(web.requests, [])
+
+    def test_without_a_tunnel_the_waf_is_not_checked(self):
+        self.serve()
+        _, out, _ = self.run_ctl("status")
+        self.assertIn("WAF: не проверяется", out)
+
+    def test_with_a_tunnel_the_waf_verdict_decides_the_exit(self):
+        web = self.serve()
+        config.save(dataclasses.replace(self.settings(), host=HOST), self.state / "config.json")
+        for code, headers, expected_exit in ((403, {"Server": "cloudflare", "CF-RAY": "1"}, 0),
+                                             (401, {"Server": "cloudflare", "CF-RAY": "1"}, 1)):
+            edge = FakeEdge(code, headers)
+            self.addCleanup(edge.stop)
+            # The public URL is the one input a test cannot reach; status itself runs in this process.
+            import duetctl
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, self.env()), mock.patch.object(duetctl, "public_url",
+                                                                            return_value=edge.url), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(duetctl.main(["status"]), expected_exit, out.getvalue())
+            self.assertIn("WAF: ", out.getvalue())
+        self.assertTrue(web.requests)
 
 
 if __name__ == "__main__":

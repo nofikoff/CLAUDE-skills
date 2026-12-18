@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install and operate the Duet mailbox: `python3 duetctl.py install|uninstall|rotate-token|status`.
+"""Install and operate the Duet mailbox: `python3 duetctl.py install|uninstall|rotate-token|status|tunnel-off`.
 
 Python 3.9, stdlib only (ADR-012): the author runs it with the system interpreter. The token never reaches the
 output by default: the output of a command a Claude Code session runs lands in its transcript (FR-016).
@@ -36,6 +36,10 @@ BOOTSTRAP_ATTEMPTS = 4
 BOOTSTRAP_PAUSE = 0.5
 SOCKET_TIMEOUT = 1.0
 HTTP_TIMEOUT = 5.0
+WAF_TIMEOUT = 10.0
+DEFAULT_TUNNEL_NAME = "duet-mailbox"
+# Only /duet reaches the mailbox; every other path and host gets 404 from cloudflared itself (FR-015).
+INGRESS_PATH = "^/duet(/.*)?$"
 
 
 class CtlError(Exception):
@@ -87,20 +91,24 @@ def bootstrap(label: str) -> None:
     raise CtlError("launchctl bootstrap {} не прошёл (код {}): {}".format(label, proc.returncode, detail))
 
 
-def write_plist(label: str, data: dict) -> Path:
-    path = plist_path(label)
+def write_atomic(path: Path, data: bytes, mode: int) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
+    fd, temp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))  # created 0600
     try:
         with os.fdopen(fd, "wb") as handle:
-            plistlib.dump(data, handle)
-        os.chmod(temp, 0o644)  # launchd refuses a plist that group or others can write
+            handle.write(data)
+        os.chmod(temp, mode)
         os.replace(temp, str(path))
     except BaseException:
         if os.path.exists(temp):
             os.unlink(temp)
         raise
     return path
+
+
+def write_plist(label: str, data: dict) -> Path:
+    # launchd refuses a plist that group or others can write.
+    return write_atomic(plist_path(label), plistlib.dumps(data), 0o644)
 
 
 def mailbox_plist(settings: config.Config, layout: config.Paths) -> dict:
@@ -116,6 +124,78 @@ def mailbox_plist(settings: config.Config, layout: config.Paths) -> dict:
         "StandardOutPath": str(layout.logs / "mailbox.stdout.log"),
         "StandardErrorPath": str(layout.logs / "mailbox.stderr.log"),
     }
+
+
+def tunnel_plist(settings: config.Config, layout: config.Paths) -> dict:
+    return {
+        "Label": TUNNEL_LABEL,
+        "ProgramArguments": [settings.cloudflared, "tunnel", "--config", str(layout.tunnel_config), "run"],
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "StandardOutPath": str(layout.logs / "tunnel.stdout.log"),
+        "StandardErrorPath": str(layout.logs / "tunnel.stderr.log"),
+    }
+
+
+# --- tunnel -------------------------------------------------------------------------------------------------
+
+
+def tunnel_id(credentials: Path) -> str:
+    """TunnelID from the credentials file `cloudflared tunnel create` wrote; nothing else of it is read or shown."""
+    try:
+        data = json.loads(credentials.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise CtlError("файла credentials нет: {}".format(credentials)) from None
+    except (OSError, ValueError) as exc:
+        raise CtlError("файл credentials {} не читается: {}".format(credentials, exc.__class__.__name__)) from None
+    value = data.get("TunnelID") if isinstance(data, dict) else None
+    if not isinstance(value, str) or not value:
+        raise CtlError("в {} нет TunnelID: это не файл из cloudflared tunnel create".format(credentials))
+    return value
+
+
+def tunnel_yaml(tunnel: str, credentials: str, host: str, port: int) -> str:
+    # The UUID, not the name: resolving a name needs cert.pem, which the setup deletes (tasks.md T023).
+    # JSON strings are valid YAML scalars, so no value needs escaping rules of its own.
+    quote = json.dumps
+    return "\n".join([
+        "# Written by duetctl.py install; the next install overwrites it.",
+        "tunnel: {}".format(quote(tunnel)),
+        "credentials-file: {}".format(quote(credentials)),
+        "ingress:",
+        "  - hostname: {}".format(quote(host)),
+        "    path: {}".format(quote(INGRESS_PATH)),
+        "    service: {}".format(quote("http://127.0.0.1:{}".format(port))),
+        "  - service: {}".format(quote("http_status:404")),
+        "",
+    ])
+
+
+def public_url(settings: config.Config) -> str:
+    return "https://{}/duet".format(settings.host)
+
+
+def waf_check(url: str) -> Tuple[bool, str]:
+    """From the Mac, the public host must answer 403 from Cloudflare itself (FR-028).
+
+    Through the proxy every answer carries Cloudflare's headers, so the code decides: 401 with a Bearer
+    challenge is the mailbox, i.e. the request passed where the WAF rule should have stopped it.
+    """
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=WAF_TIMEOUT) as response:
+            code, headers = response.status, response.headers
+    except urllib.error.HTTPError as exc:
+        code, headers = exc.code, exc.headers
+    except (OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", None) or exc
+        name = reason.__class__.__name__ if isinstance(reason, BaseException) else str(reason)
+        return False, "WAF: НЕ проверен (нет ответа: {})".format(name)
+    from_cloudflare = (headers.get("Server") or "").lower() == "cloudflare" and bool(headers.get("CF-RAY"))
+    if code == 403 and from_cloudflare:
+        return True, "WAF: на месте (403)"
+    if code == 401 and "bearer" in (headers.get("WWW-Authenticate") or "").lower():
+        return False, "WAF: НЕТ (ответил почтовый ящик, 401)"
+    return False, "WAF: НЕТ ({}{})".format(code, "" if from_cloudflare else ", без заголовков Cloudflare")
 
 
 # --- config -------------------------------------------------------------------------------------------------
@@ -145,16 +225,29 @@ def new_token() -> str:
 
 
 def install(args: argparse.Namespace) -> int:
-    known = current_settings(config.paths())
+    """Everything is checked before the first write: a refused install leaves no half-made state."""
+    base = current_settings(config.paths()) or config.Config()
     uv = find_tool("uv")
     if uv is None:
         raise CtlError("uv не найден ни в PATH, ни в {}: без него launchd не запустит server.py".format(
             ", ".join(FALLBACK_DIRS)))
-    layout = config.ensure_state_dir()
-    base = known or config.Config()
     settings = dataclasses.replace(
         base, token=base.token or new_token(), host=args.host or base.host, uv=uv, gitleaks=find_tool("gitleaks"),
         cloudflared=find_tool("cloudflared"))
+    tunnel = None
+    if not args.no_tunnel:
+        credentials = args.credentials or settings.credentials_file
+        if not settings.host:
+            raise CtlError("для tunnel нужен --host (публичный хост почтового ящика); только локально — --no-tunnel")
+        if not credentials:
+            raise CtlError("для tunnel нужен --credentials <файл, который написал cloudflared tunnel create>")
+        if settings.cloudflared is None:
+            raise CtlError("cloudflared не найден ни в PATH, ни в {}".format(", ".join(FALLBACK_DIRS)))
+        credentials = os.path.abspath(os.path.expanduser(credentials))
+        tunnel = tunnel_id(Path(credentials))
+        settings = dataclasses.replace(settings, credentials_file=credentials,
+                                       tunnel_name=args.tunnel or settings.tunnel_name or DEFAULT_TUNNEL_NAME)
+    layout = config.ensure_state_dir()
     config.save(settings, layout.config)
     say("каталог состояния: {}".format(layout.home))
     say("токен: {}".format("прежний" if base.token else
@@ -167,6 +260,27 @@ def install(args: argparse.Namespace) -> int:
     bootout(MAILBOX_LABEL)
     bootstrap(MAILBOX_LABEL)
     say("launchd agent {} загружен".format(MAILBOX_LABEL))
+    if tunnel is not None:
+        text = tunnel_yaml(tunnel, settings.credentials_file, settings.host, settings.port)
+        write_atomic(layout.tunnel_config, text.encode("utf-8"), config.FILE_MODE)
+        write_plist(TUNNEL_LABEL, tunnel_plist(settings, layout))
+        bootout(TUNNEL_LABEL)
+        bootstrap(TUNNEL_LABEL)
+        say("tunnel {}: {} → 127.0.0.1:{}, остальное — 404".format(settings.tunnel_name, public_url(settings),
+                                                                   settings.port))
+        say("launchd agent {} загружен".format(TUNNEL_LABEL))
+    return 0
+
+
+def tunnel_off(args: argparse.Namespace) -> int:
+    """Close the public entrance in one command; the mailbox and its journal keep running (FR-016)."""
+    bootout(TUNNEL_LABEL)
+    path = plist_path(TUNNEL_LABEL)
+    if path.exists():
+        path.unlink()  # a plist left in LaunchAgents would bring the tunnel back at the next login
+        say("{}: снят, plist удалён; журнал пишется дальше; вернуть — duetctl.py install".format(TUNNEL_LABEL))
+    else:
+        say("{}: не установлен".format(TUNNEL_LABEL))
     return 0
 
 
@@ -287,21 +401,32 @@ def status(args: argparse.Namespace) -> int:
         report = call_tool(settings, "status")
     except CtlError as exc:
         say("инструмент status: НЕ отвечает ({})".format(exc))
-        return 1
-    say("инструмент status:")
-    for key, value in report.items():
-        say("  {}: {}".format(key, json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list))
-                              else value))
+        ok = False
+    else:
+        say("инструмент status:")
+        for key, value in report.items():
+            say("  {}: {}".format(key, json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list))
+                                  else value))
+    if settings.host:
+        waf_ok, line = waf_check(public_url(settings))
+        say(line)
+        ok = ok and waf_ok
+    else:
+        say("WAF: не проверяется — tunnel не настроен (в config.json нет host)")
     return 0 if ok else 1
 
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="duetctl.py", description=__doc__.splitlines()[0])
     commands = root.add_subparsers(dest="command", required=True)
-    cmd = commands.add_parser("install", help="state dir, token, launchd agent")
+    cmd = commands.add_parser("install", help="state dir, token, launchd agents")
     cmd.add_argument("--no-tunnel", action="store_true", help="only the local mailbox, no Cloudflare tunnel")
     cmd.add_argument("--host", help="public host of the tunnel")
+    cmd.add_argument("--tunnel", help="name of the named tunnel, for the record (default duet-mailbox)")
+    cmd.add_argument("--credentials", help="credentials file written by `cloudflared tunnel create`")
     cmd.set_defaults(run=install)
+    cmd = commands.add_parser("tunnel-off", help="stop the public entrance; the journal keeps running")
+    cmd.set_defaults(run=tunnel_off)
     cmd = commands.add_parser("uninstall", help="remove the launchd agents")
     cmd.add_argument("--purge", action="store_true", help="remove the state dir too")
     cmd.set_defaults(run=uninstall)
