@@ -7,3 +7,4 @@
 |---|---|---|---|---|
 | analyze | ae44300 | 2026-12-18 | 13 findings | 2 HIGH (F1 waiter reconnect, S1 token to stdout), 7 MEDIUM, 4 LOW; applied by /plan-fix |
 | analyze | 2c125de | 2026-12-18 | clean | re-run after /plan-fix: 13 earlier findings applied, cross-artifact facts consistent |
+| converge | 2e6c3f6 | 2026-12-18 | 2 tasks appended |  |
