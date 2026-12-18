@@ -1,0 +1,282 @@
+"""Mailbox assembly (tasks.md T010): scheduler, lifespan, logging, and one real start under uvicorn."""
+import asyncio
+import json
+import logging
+import logging.handlers
+import os
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from starlette.testclient import TestClient  # noqa: E402
+
+import server  # noqa: E402
+from duet_mailbox import PROTOCOL_VERSION, config, protocol, sessions  # noqa: E402
+
+ACCEPT = "application/json, text/event-stream"
+
+
+def short_tmp() -> Path:
+    # A unix socket path is limited to 104 bytes on macOS.
+    return Path(tempfile.mkdtemp(prefix="duet-", dir="/tmp"))
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def ask_socket(path: Path, request: dict) -> dict:
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(5)
+    try:
+        conn.connect(str(path))
+        conn.sendall(json.dumps(request).encode("utf-8") + b"\n")
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        return json.loads(data)
+    finally:
+        conn.close()
+
+
+def rpc(method: str, params: dict = None) -> dict:
+    body = {"jsonrpc": "2.0", "id": 1, "method": method}
+    if params is not None:
+        body["params"] = params
+    return body
+
+
+class SchedulerTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_job_runs_at_start_and_then_every_interval(self):
+        runs = []
+        scheduler = server.Scheduler()
+        scheduler.every(0.05, lambda: runs.append(time.monotonic()), name="tick")
+        await scheduler.start()
+        try:
+            deadline = time.monotonic() + 5
+            while len(runs) < 3 and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+        finally:
+            await scheduler.close()
+        self.assertGreaterEqual(len(runs), 3)
+        self.assertGreaterEqual(runs[2] - runs[1], 0.04)
+
+    async def test_a_sync_job_runs_off_the_event_loop(self):
+        job_thread = []
+        scheduler = server.Scheduler()
+        scheduler.every(60, lambda: job_thread.append(threading.get_ident()), name="sync")
+        await scheduler.start()
+        try:
+            for _ in range(500):
+                if job_thread:
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            await scheduler.close()
+        self.assertEqual(len(job_thread), 1)
+        self.assertNotEqual(job_thread[0], threading.get_ident())
+
+    async def test_an_async_job_is_awaited(self):
+        done = asyncio.Event()
+
+        async def job():
+            done.set()
+
+        scheduler = server.Scheduler()
+        scheduler.every(60, job, name="async")
+        await scheduler.start()
+        try:
+            await asyncio.wait_for(done.wait(), 5)
+        finally:
+            await scheduler.close()
+
+    async def test_a_failing_job_is_logged_and_keeps_its_schedule(self):
+        runs = []
+
+        def job():
+            runs.append(1)
+            raise RuntimeError("boom")
+
+        scheduler = server.Scheduler()
+        scheduler.every(0.02, job, name="broken")
+        with self.assertLogs("duet_mailbox.server", level="ERROR") as caught:
+            await scheduler.start()
+            try:
+                deadline = time.monotonic() + 5
+                while len(runs) < 2 and time.monotonic() < deadline:
+                    await asyncio.sleep(0.01)
+            finally:
+                await scheduler.close()
+        self.assertGreaterEqual(len(runs), 2)
+        self.assertIn("broken", caught.output[0])
+
+    async def test_close_stops_every_job(self):
+        runs = []
+        scheduler = server.Scheduler()
+        scheduler.every(0.01, lambda: runs.append(1), name="tick")
+        await scheduler.start()
+        await asyncio.sleep(0.05)
+        await scheduler.close()
+        count = len(runs)
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(runs), count)
+
+
+class MailboxCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = short_tmp()
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.layout = config.ensure_state_dir(self.tmp / "s")
+        self.settings = config.Config(token="tok", port=8932)
+        config.save(self.settings, self.layout.config)
+
+    def client(self, mailbox) -> TestClient:
+        client = TestClient(mailbox.app(), base_url="http://127.0.0.1:8932")
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        return client
+
+
+class LifespanTest(MailboxCase):
+    def test_store_socket_and_http_come_up_together(self):
+        mailbox = server.Mailbox(self.layout, self.settings)
+        client = self.client(mailbox)
+        self.assertEqual(mailbox.store.schema_version(), 1)
+        self.assertEqual(stat.S_IMODE(self.layout.sock.stat().st_mode), 0o600)
+        self.assertIn("error", ask_socket(self.layout.sock, {"op": "ping", "v": PROTOCOL_VERSION}))
+        response = client.post("/duet", json=rpc("tools/list"),
+                               headers={"Accept": ACCEPT, "Authorization": "Bearer tok"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(client.post("/duet", json=rpc("tools/list"), headers={"Accept": ACCEPT}).status_code, 401)
+
+    def test_shutdown_removes_the_socket_and_closes_the_store(self):
+        mailbox = server.Mailbox(self.layout, self.settings)
+        with TestClient(mailbox.app(), base_url="http://127.0.0.1:8932"):
+            self.assertTrue(self.layout.sock.exists())
+        self.assertFalse(os.path.lexists(self.layout.sock))
+        with self.assertRaises(Exception):
+            mailbox.store.schema_version()
+
+    def test_liveness_is_scheduled_every_minute_and_marks_a_dead_session_lost(self):
+        mailbox = server.Mailbox(self.layout, self.settings)
+        self.assertIn((60, "liveness"), [(interval, name) for interval, name, _ in mailbox.scheduler.jobs])
+        self.client(mailbox)
+        child = subprocess.Popen(["/usr/bin/true"])
+        child.wait()
+        row, _ = sessions.ensure_session(mailbox.store, pid=child.pid, proc_start="Fri Dec 18 21:00:00 2026",
+                                         cwd="/tmp/proj", at=protocol.utc_now())
+        job = dict((name, fn) for _, name, fn in mailbox.scheduler.jobs)["liveness"]
+        job()
+        self.assertEqual(mailbox.store.session(row.id).state, "lost")
+
+    def test_without_gitleaks_the_mailbox_still_starts_and_says_why(self):
+        settings = config.Config(token="tok", port=8932, gitleaks=str(self.tmp / "no-gitleaks"))
+        with self.assertLogs("duet_mailbox.server", level="WARNING") as caught:
+            mailbox = server.Mailbox(self.layout, settings)
+        self.assertIn("gitleaks", "\n".join(caught.output))
+        self.client(mailbox)
+        self.assertEqual(mailbox.store.schema_version(), 1)
+
+
+class LoggingTest(unittest.TestCase):
+    def test_mailbox_log_rotates_by_size(self):
+        tmp = short_tmp()
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        layout = config.ensure_state_dir(tmp / "s")
+        root = logging.getLogger()
+        before = (list(root.handlers), root.level, logging.getLogger("mcp").level)
+        handler = server.configure_logging(layout)
+
+        def restore():
+            root.removeHandler(handler)
+            handler.close()
+            root.setLevel(before[1])
+            logging.getLogger("mcp").setLevel(before[2])
+
+        self.addCleanup(restore)
+        self.assertIsInstance(handler, logging.handlers.RotatingFileHandler)
+        self.assertGreater(handler.maxBytes, 0)
+        self.assertGreater(handler.backupCount, 0)
+        logging.getLogger("duet_mailbox.server").warning("проверка")
+        handler.flush()
+        self.assertIn("проверка", (layout.logs / "mailbox.log").read_text(encoding="utf-8"))
+
+
+class ProcessTest(unittest.TestCase):
+    """server.py as launchd runs it: its own process, SIGTERM to stop."""
+
+    def test_starts_serves_and_stops_cleanly(self):
+        tmp = short_tmp()
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        layout = config.ensure_state_dir(tmp / "s")
+        port = free_port()
+        config.save(config.Config(token="tok", port=port), layout.config)
+        env = dict(os.environ, DUET_MAILBOX_HOME=str(layout.home))
+        proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        url = f"http://127.0.0.1:{port}/duet"
+        deadline = time.monotonic() + 30
+        status = None
+        while time.monotonic() < deadline and proc.poll() is None:
+            try:
+                urllib.request.urlopen(url, timeout=1)
+            except urllib.error.HTTPError as exc:
+                status = exc.code
+                break
+            except OSError:
+                time.sleep(0.1)
+        self.assertEqual(status, 401, proc.stdout.read().decode() if proc.poll() is not None else "")
+        request = urllib.request.Request(url, data=json.dumps(rpc("tools/list")).encode(), method="POST", headers={
+            "Accept": ACCEPT, "Content-Type": "application/json", "Authorization": "Bearer tok"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            self.assertIn("result", json.loads(response.read()))
+        self.assertIn("error", ask_socket(layout.sock, {"op": "ping", "v": PROTOCOL_VERSION}))
+        proc.send_signal(signal.SIGTERM)
+        # uvicorn shuts down gracefully, then re-raises the signal it caught: launchd sees a SIGTERM exit.
+        self.assertIn(proc.wait(timeout=15), (0, -signal.SIGTERM))
+        self.assertFalse(os.path.lexists(layout.sock))
+        log = (layout.logs / "mailbox.log").read_text(encoding="utf-8")
+        self.assertIn("mailbox stopped", log)
+        self.assertIn("gitleaks", log)  # not configured: texts will not be recorded, said once at start
+        self.assertNotIn(" ERROR ", log)
+        for path in (layout.logs / "mailbox.log", layout.db):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o077, 0, path)
+
+    def test_a_config_wider_than_0600_stops_the_start_with_the_reason(self):
+        tmp = short_tmp()
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        layout = config.ensure_state_dir(tmp / "s")
+        config.save(config.Config(token="tok-value-never-logged", port=free_port()), layout.config)
+        os.chmod(layout.config, 0o644)
+        env = dict(os.environ, DUET_MAILBOX_HOME=str(layout.home))
+        proc = subprocess.run([sys.executable, str(ROOT / "server.py")], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=30)
+        self.assertNotEqual(proc.returncode, 0)
+        log = (layout.logs / "mailbox.log").read_text(encoding="utf-8")
+        self.assertIn("0644", log)
+        self.assertNotIn("tok-value-never-logged", log + proc.stdout.decode())
+
+
+if __name__ == "__main__":
+    unittest.main()

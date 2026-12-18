@@ -6,11 +6,152 @@
 
 Design and contracts: specs/023-duet-mailbox/ (plan.md, contracts/). Runs under launchd via `uv run --script`.
 """
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import inspect
+import logging
+import logging.handlers
+import os
+import sys
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))  # `uv run --script` puts only the script's interpreter on the path
+
+import uvicorn  # noqa: E402
+from mcp.server import MCPServer  # noqa: E402
+from starlette.applications import Starlette  # noqa: E402
+
+from duet_mailbox import VERSION, config, http, redact, sessions  # noqa: E402
+from duet_mailbox.intake import Intake  # noqa: E402
+from duet_mailbox.store import Store  # noqa: E402
+
+log = logging.getLogger("duet_mailbox.server")
+
+LIVENESS_SECONDS = 60
+LOG_BYTES = 1 << 20
+LOG_BACKUPS = 3
+
+Job = Callable[[], Any]
 
 
-def main() -> None:
-    pass
+class Scheduler:
+    """Periodic jobs of the mailbox, registered as (interval, function).
+
+    A job runs at start and then `interval` seconds after its previous run ended, so a slow run never overlaps
+    the next. A synchronous job runs in a thread: store writes must not stall the socket loop. A failing run is
+    logged and the schedule goes on.
+    """
+
+    def __init__(self) -> None:
+        self.jobs: list[tuple[float, str, Job]] = []
+        self._tasks: list[asyncio.Task] = []
+
+    def every(self, interval: float, job: Job, *, name: str) -> None:
+        if self._tasks:
+            raise RuntimeError("jobs are registered before start")
+        self.jobs.append((interval, name, job))
+
+    async def _loop(self, interval: float, name: str, job: Job) -> None:
+        while True:
+            try:
+                if inspect.iscoroutinefunction(job):
+                    await job()
+                else:
+                    await asyncio.to_thread(job)
+            except Exception:
+                log.exception("periodic job %s failed", name)
+            await asyncio.sleep(interval)
+
+    async def start(self) -> None:
+        self._tasks = [asyncio.create_task(self._loop(interval, name, job), name=f"job:{name}")
+                       for interval, name, job in self.jobs]
+
+    async def close(self) -> None:
+        tasks, self._tasks = self._tasks, []
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+class Mailbox:
+    """Everything one mailbox process holds; `app()` is what uvicorn serves, its lifespan opens the rest."""
+
+    def __init__(self, layout: config.Paths, settings: config.Config, *, repo: Path = REPO):
+        self.layout = layout
+        self.settings = settings
+        self.store: Store | None = None
+        self.intake = Intake(layout.sock)
+        if not settings.gitleaks or not os.access(settings.gitleaks, os.X_OK):
+            log.warning("gitleaks not found (%s): event texts will not be recorded until it is installed and "
+                        "duetctl.py install is run again", settings.gitleaks or "not in config.json")
+        self.redactor = redact.Redactor(settings.gitleaks, config=repo / ".gitleaks.toml", secrets_top=repo)
+        self.scheduler = Scheduler()
+        self.scheduler.every(LIVENESS_SECONDS, self.check_liveness, name="liveness")
+        self.mcp = MCPServer("duet-mailbox", version=VERSION)
+
+    def check_liveness(self) -> None:
+        lost = sessions.check_liveness(self.store)
+        if lost:
+            log.info("sessions lost: %s", lost)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(self, app: Starlette) -> AsyncIterator[None]:
+        self.store = await asyncio.to_thread(Store.open, self.layout.db)
+        if self.store.replaced is not None:
+            log.error("journal did not open and was set aside as %s", self.store.replaced.name)
+        try:
+            await self.intake.start()
+            try:
+                await self.scheduler.start()
+                try:
+                    log.info("mailbox %s up on %s and 127.0.0.1:%d", VERSION, self.layout.sock, self.settings.port)
+                    yield
+                finally:
+                    await self.scheduler.close()
+            finally:
+                await self.intake.close()
+        finally:
+            self.store.close()
+            log.info("mailbox stopped")
+
+    def app(self) -> Starlette:
+        return http.create_app(self.mcp, token=config.token_reader(self.layout.config), host=self.settings.host,
+                               port=self.settings.port, lifespan=self.lifespan)
+
+
+def configure_logging(layout: config.Paths) -> logging.Handler:
+    handler = logging.handlers.RotatingFileHandler(layout.logs / "mailbox.log", maxBytes=LOG_BYTES,
+                                                   backupCount=LOG_BACKUPS, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)  # before MCPServer exists: its basicConfig is then a no-op
+    root.setLevel(logging.INFO)
+    # The SDK logs two lines per stateless request at INFO; the access_log table is the record of calls.
+    logging.getLogger("mcp").setLevel(logging.WARNING)
+    return handler
+
+
+def main() -> int:
+    os.umask(0o077)  # the database, logs and spool hold the author's conversations
+    layout = config.ensure_state_dir()
+    configure_logging(layout)
+    try:
+        settings = config.load(layout.config)
+    except config.ConfigError as exc:
+        log.error("not started: %s", exc)
+        return 1
+    mailbox = Mailbox(layout, settings)
+    server = uvicorn.Server(uvicorn.Config(mailbox.app(), host="127.0.0.1", port=settings.port, log_config=None,
+                                           access_log=False, lifespan="on"))
+    server.run()
+    return 0 if server.started else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
