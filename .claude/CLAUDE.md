@@ -2,6 +2,8 @@
 
 Project memory of this repository: it loads only when a session runs inside `~/.claude`. The root `CLAUDE.md` is the global file every repository loads, so nothing about these documents goes there.
 
+**This repository is public since 2026-12-18** (`origin` = github.com/nofikoff/CLAUDE-skills, history from one root commit; the older history is the private remote `archive`). Every committed line is world-readable. A new client, employer project, host or person goes into `private/denylist.tsv` before it is written into any tracked file: the hooks refuse only names already on that list (plus secret shapes and real key values), and `githooks/README.md` §Limits names the git paths that skip them. Text that tells what the old history holds — which secret sat there, which file carried a real name — is a leak of its own: it never goes into a tracked file.
+
 ## What to open when you touch what
 
 A document missing from this list does not exist for an agent: a new `docs/specs/*.md` is created together with its line here, or not at all.
