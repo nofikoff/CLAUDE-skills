@@ -42,8 +42,8 @@ gate_commands:
 tier: standard
 -->
 
-- [ ] T001 Создать каркас `M/duet_mailbox/__init__.py`: `VERSION = "1.0.0"`, `PROTOCOL_VERSION = 1`, `SUPPORTED_PROTOCOLS = (1,)` — предыдущая версия добавляется туда при первом повышении протокола (FR-032). Создать `M/server.py` с заголовком PEP 723 по образцу `mcp/gsheets/server.py` (`requires-python = ">=3.11"`, `dependencies = ["mcp>=2,<3"]`) и пустой `main()`; каталог `M/tests/`.
-- [ ] T002 [P] Написать `M/tests/test_config.py`, затем `M/duet_mailbox/config.py` (Python ≥ 3.9, только stdlib: модуль импортирует и `duetctl.py`). Каталог состояния — `DUET_MAILBOX_HOME`, иначе `~/.claude/duet-mailbox`; создаётся с правами `0700`, у существующего права приводятся к `0700`. Пути: `mailbox.db`, `spool/`, `hook.sock`, `config.json`, `logs/`, `cloudflared.yml`. `config.json` (`0600`): `token`, `host` (null без tunnel), `port` (8932), `tunnel_name`, `credentials_file`, абсолютные пути `uv`, `gitleaks`, `cloudflared`. Файл с правами шире `0600` загрузчик не читает и сообщает почему. `token_reader()` перечитывает токен, когда меняется `st_mtime_ns` файла: так прежний токен перестаёт действовать без перезапуска (FR-016). Запись — во временный файл `0600` и `os.replace`.
+- [x] T001 Создать каркас `M/duet_mailbox/__init__.py`: `VERSION = "1.0.0"`, `PROTOCOL_VERSION = 1`, `SUPPORTED_PROTOCOLS = (1,)` — предыдущая версия добавляется туда при первом повышении протокола (FR-032). Создать `M/server.py` с заголовком PEP 723 по образцу `mcp/gsheets/server.py` (`requires-python = ">=3.11"`, `dependencies = ["mcp>=2,<3"]`) и пустой `main()`; каталог `M/tests/`.
+- [x] T002 [P] Написать `M/tests/test_config.py`, затем `M/duet_mailbox/config.py` (Python ≥ 3.9, только stdlib: модуль импортирует и `duetctl.py`). Каталог состояния — `DUET_MAILBOX_HOME`, иначе `~/.claude/duet-mailbox`; создаётся с правами `0700`, у существующего права приводятся к `0700`. Пути: `mailbox.db`, `spool/`, `hook.sock`, `config.json`, `logs/`, `cloudflared.yml`. `config.json` (`0600`): `token`, `host` (null без tunnel), `port` (8932), `tunnel_name`, `credentials_file`, абсолютные пути `uv`, `gitleaks`, `cloudflared`. Файл с правами шире `0600` загрузчик не читает и сообщает почему. `token_reader()` перечитывает токен, когда меняется `st_mtime_ns` файла: так прежний токен перестаёт действовать без перезапуска (FR-016). Запись — во временный файл `0600` и `os.replace`.
 
 ---
 
@@ -64,8 +64,8 @@ gate_commands:
 tier: strong
 -->
 
-- [ ] T003 Написать `M/tests/test_store.py`: схема по `data-model.md` создаётся на пустой базе; `PRAGMA journal_mode` = `wal`; `meta.schema_version` переносится с 0 на 1 при открытии; строки `events_fts` появляются и исчезают вместе с `events` (триггеры `content='events'`, `tokenize='unicode61 remove_diacritics 2'`); текст длиннее 64 КБ (UTF-8) усекается по границе символа и получает пометку `[усечено: исходно N КБ]` (FR-032); файл с мусором вместо базы переименовывается в `mailbox.db.corrupt-<YYYYMMDDTHHMMSS>`, создаётся новая база, первая строка `events` — `notice` о замене (FR-012).
-- [ ] T004 Реализовать `M/duet_mailbox/store.py` по T003. `PRAGMA foreign_keys = ON` на каждом соединении (`data-model.md` §Integrity). `events.session` допускает NULL только у `kind = 'notice'` уровня почтового ящика (замена базы, ошибка записи): у такой пометки нет сессии. Открытие базы: `PRAGMA quick_check`, при отказе — карантин из T003. Колонки `sessions.awaiting_reply` и `messages.reported_at` — по `data-model.md`. Методы `store` синхронные: `intake` и `tools` зовут их через `asyncio.to_thread`, чтобы запись не останавливала цикл сокета (T014). Все записи — через методы модуля; при `sqlite3.OperationalError` (диск заполнен, база заблокирована) метод поднимает `StoreWriteError` и сохраняет текст ошибки для `status.write_error`; первая успешная запись после ошибки очищает его.
+- [x] T003 Написать `M/tests/test_store.py`: схема по `data-model.md` создаётся на пустой базе; `PRAGMA journal_mode` = `wal`; `meta.schema_version` переносится с 0 на 1 при открытии; строки `events_fts` появляются и исчезают вместе с `events` (триггеры `content='events'`, `tokenize='unicode61 remove_diacritics 2'`); текст длиннее 64 КБ (UTF-8) усекается по границе символа и получает пометку `[усечено: исходно N КБ]` (FR-032); файл с мусором вместо базы переименовывается в `mailbox.db.corrupt-<YYYYMMDDTHHMMSS>`, создаётся новая база, первая строка `events` — `notice` о замене (FR-012).
+- [x] T004 Реализовать `M/duet_mailbox/store.py` по T003. `PRAGMA foreign_keys = ON` на каждом соединении (`data-model.md` §Integrity). `events.session` допускает NULL только у `kind = 'notice'` уровня почтового ящика (замена базы, ошибка записи): у такой пометки нет сессии. Открытие базы: `PRAGMA quick_check`, при отказе — карантин из T003. Колонки `sessions.awaiting_reply` и `messages.reported_at` — по `data-model.md`. Методы `store` синхронные: `intake` и `tools` зовут их через `asyncio.to_thread`, чтобы запись не останавливала цикл сокета (T014). Все записи — через методы модуля; при `sqlite3.OperationalError` (диск заполнен, база заблокирована) метод поднимает `StoreWriteError` и сохраняет текст ошибки для `status.write_error`; первая успешная запись после ошибки очищает его.
 ### Step 2.2: Secret redaction
 
 <!-- plan-meta:
@@ -77,7 +77,7 @@ gate_commands:
 tier: strong
 -->
 
-- [ ] T005 [P] Написать `M/tests/test_redact.py`, затем `M/duet_mailbox/redact.py` (FR-010, SC-010, `research.md` R6). Вызов асинхронный — `asyncio.create_subprocess_exec`, чтобы вырезание для разных соединений шло параллельно (`contracts/hook-socket.md`, бюджеты). `gitleaks stdin --no-banner --report-format json --report-path - --config ~/.claude/.gitleaks.toml` (файл продолжает правила по умолчанию через `[extend] useDefault = true`) с абсолютным путём `gitleaks` из `config.json`, тайм-аут 5 с; `--exit-code` задаётся так, чтобы «найдены утечки» отличалось от ошибки запуска. Каждое значение `Secret` из отчёта заменяется во всём тексте на `[секрет вырезан: <RuleID>]`. Точные значения — `load_secrets(None, Path.home() / ".claude")` из `githooks/leakscan.py` (импорт по пути к `githooks/`, перечитывается раз в час); их пометка — `[секрет вырезан: local-secret]`. Пометка не выдаёт ни длины, ни части значения. Любой сбой (нет бинарника, тайм-аут, код выхода ошибки, неразборный JSON) поднимает `RedactionError`; вызывающий пишет вместо текста `[не записано: ошибка фильтра секретов]`. Тест покрывает случайный `ghp_` из 36 символов, ключ доступа AWS, значение из временного файла секретов `0600` и отсутствующий бинарник.
+- [x] T005 [P] Написать `M/tests/test_redact.py`, затем `M/duet_mailbox/redact.py` (FR-010, SC-010, `research.md` R6). Вызов асинхронный — `asyncio.create_subprocess_exec`, чтобы вырезание для разных соединений шло параллельно (`contracts/hook-socket.md`, бюджеты). `gitleaks stdin --no-banner --report-format json --report-path - --config ~/.claude/.gitleaks.toml` (файл продолжает правила по умолчанию через `[extend] useDefault = true`) с абсолютным путём `gitleaks` из `config.json`, тайм-аут 5 с; `--exit-code` задаётся так, чтобы «найдены утечки» отличалось от ошибки запуска. Каждое значение `Secret` из отчёта заменяется во всём тексте на `[секрет вырезан: <RuleID>]`. Точные значения — `load_secrets(None, Path.home() / ".claude")` из `githooks/leakscan.py` (импорт по пути к `githooks/`, перечитывается раз в час); их пометка — `[секрет вырезан: local-secret]`. Пометка не выдаёт ни длины, ни части значения. Любой сбой (нет бинарника, тайм-аут, код выхода ошибки, неразборный JSON) поднимает `RedactionError`; вызывающий пишет вместо текста `[не записано: ошибка фильтра секретов]`. Тест покрывает случайный `ghp_` из 36 символов, ключ доступа AWS, значение из временного файла секретов `0600` и отсутствующий бинарник.
 ### Step 2.3: Sessions and hook socket
 
 <!-- plan-meta:
@@ -89,8 +89,8 @@ gate_commands:
 tier: standard
 -->
 
-- [ ] T006 Написать `M/tests/test_sessions.py`, затем `M/duet_mailbox/sessions.py` (зависит от T004). Сессия — пара `pid` + `proc_start`, `INSERT OR IGNORE` на уникальной паре, чтобы два первых события одной сессии не создали двух. Имя — `<basename cwd>-<3 hex>`; hex — первые 3 символа `sha1(f"{pid}:{proc_start}")`, при совпадении с любым известным именем — следующие 3 символа; имя не меняется и не переиспользуется (FR-027). Переходы состояний — по `data-model.md` §State transitions. Живость — `LC_ALL=C /bin/ps -o lstart= -p <pid>`, сравнение с `proc_start`: процесса нет или время запуска другое — `lost` (FR-004).
-- [ ] T007 Написать `M/tests/test_intake.py` (каркас), затем `M/duet_mailbox/intake.py` (зависит от T004). asyncio-сервер на `hook.sock`: устаревший файл сокета удаляется, `bind` под `umask 0o177`, после него `chmod 0600`. Одно соединение — одна строка JSON запроса и одна строка ответа. `v` вне `SUPPORTED_PROTOCOLS` → `{"error": "unsupported_version"}`. Неизвестный `op` → `{"error": "unknown_op"}`. Обработчики `op` регистрируются извне (`observe` — T014, `deliver` и `wait` — T029). `StoreWriteError` обработчика → `{"error": "write_failed"}`, и hook пишет событие в spool.
+- [x] T006 Написать `M/tests/test_sessions.py`, затем `M/duet_mailbox/sessions.py` (зависит от T004). Сессия — пара `pid` + `proc_start`, `INSERT OR IGNORE` на уникальной паре, чтобы два первых события одной сессии не создали двух. Имя — `<basename cwd>-<3 hex>`; hex — первые 3 символа `sha1(f"{pid}:{proc_start}")`, при совпадении с любым известным именем — следующие 3 символа; имя не меняется и не переиспользуется (FR-027). Переходы состояний — по `data-model.md` §State transitions. Живость — `LC_ALL=C /bin/ps -o lstart= -p <pid>`, сравнение с `proc_start`: процесса нет или время запуска другое — `lost` (FR-004).
+- [x] T007 Написать `M/tests/test_intake.py` (каркас), затем `M/duet_mailbox/intake.py` (зависит от T004). asyncio-сервер на `hook.sock`: устаревший файл сокета удаляется, `bind` под `umask 0o177`, после него `chmod 0600`. Одно соединение — одна строка JSON запроса и одна строка ответа. `v` вне `SUPPORTED_PROTOCOLS` → `{"error": "unsupported_version"}`. Неизвестный `op` → `{"error": "unknown_op"}`. Обработчики `op` регистрируются извне (`observe` — T014, `deliver` и `wait` — T029). `StoreWriteError` обработчика → `{"error": "write_failed"}`, и hook пишет событие в spool.
 ### Step 2.4: Hook common path and spool fallback
 
 <!-- plan-meta:
@@ -102,7 +102,7 @@ gate_commands:
 tier: strong
 -->
 
-- [ ] T008 [P] Написать `M/tests/test_hook.py`, затем общую часть `M/hook.py`: Python 3.9, только stdlib, запуск `python3 -I` (`contracts/settings-hooks.md`). Тест запускает `/usr/bin/python3 -I hook.py <op>` подпроцессом с временным `DUET_MAILBOX_HOME` и поддельным сервером сокета в потоке. Покрывает:
+- [x] T008 [P] Написать `M/tests/test_hook.py`, затем общую часть `M/hook.py`: Python 3.9, только stdlib, запуск `python3 -I` (`contracts/settings-hooks.md`). Тест запускает `/usr/bin/python3 -I hook.py <op>` подпроцессом с временным `DUET_MAILBOX_HOME` и поддельным сервером сокета в потоке. Покрывает:
   - весь код — внутри обработчика, который ловит любое исключение, кроме `SystemExit`, пишет его в `logs/hook.log` и выходит с кодом 0 (образец — `hooks/usage_line.py`); нет каталога состояния или `config.json` → сразу 0;
   - отбор (FR-019, `research.md` R3): `CLAUDE_CODE_SESSION_ATTENDED != "1"`, `CLAUDE_CODE_ENTRYPOINT` с префиксом `sdk-` или `agent_id` во входе → выход 0 без сокета и без spool; нет `CLAUDE_CODE_SESSION_ATTENDED` → решает `CLAUDE_CODE_ENTRYPOINT`; нет и его → выход 0;
   - `pid` — `CLAUDE_PID`, иначе ближайший предок с `comm` = `claude` по `/bin/ps -o ppid=,comm=`; `proc_start` — `LC_ALL=C /bin/ps -o lstart= -p <pid>`; `ps` только по абсолютному пути, потому что сессия из IDE даёт hook урезанный PATH (FR-012); тест запускает hook с `PATH=/nonexistent`; `account` — последний компонент `CLAUDE_CONFIG_DIR`, который ставит `cswap run`, иначе null (hook не вызывает `cswap`: ~0,25 с на вызов, `hooks/usage.py:27`); `cc_version` — из входа hook (`version`), иначе null;
@@ -388,3 +388,46 @@ Task: "T009 test_http.py + http.py"
 - [ ] S1 (~550K) Steps 1.1, 2.1, 2.2, 2.3, 2.4 — **current**
 - [ ] S2 (~500K) Steps 2.5, 2.6, 3.1, 3.2, 3.4
 - [ ] S3 (~360K) Steps 4.1, 5.1, 6.1
+
+## Progress Log
+
+### S1.step-1.1 — 2026-12-18
+**Completed steps:** 1.1
+**Commits:** 2bea6c2
+
+### S1.step-2.1 — 2026-12-18
+**Completed steps:** 2.1
+**Commits:** d6d2c91
+
+### S1.step-2.2 — 2026-12-18
+**Completed steps:** 2.2
+**Commits:** 3843553
+
+### S1.step-2.3 — 2026-12-18
+**Completed steps:** 2.3
+**Commits:** a609d05
+
+### S1.step-2.4 — 2026-12-18
+**Completed steps:** 2.4
+**Commits:** 222af55
+
+### S1 — observations (2026-12-18, dispatch 1)
+plan-wrong: T005 'each Secret value is replaced in the whole text' fails for findings gitleaks makes after decoding (base64/hex/percent): Secret is the decoded value, absent from the text, and the columns are off by one; redact.py replaces the reported StartLine..EndLine whole instead.
+plan-wrong: T007/T014 answer observe only after redact+write while the hook gives up at 300 ms and spools; a write slower than the budget lands the same event twice once T033 ingests the spool. Needs dedupe (e.g. pid+proc_start+at+event) or an answer before the write.
+plan-wrong: data-model.md gives conversations no closing column, yet T012/T014 'SessionEnd clear/resume closes the conversation'; T014 may need ended_at in schema v1 (not yet installed, so editing v1 is safe).
+plan-wrong: while this bundle ran, another session modified skills/review2/** and docs/adr/adr-060, adr-063 and created adr-066 in this checkout; git status is not empty, though mcp/duet-mailbox is clean.
+redone: test_redact used a literal synthetic key; the pre-commit gitleaks (generic-api-key) refused the commit; value now generated at run time.
+redone: redact timeout used proc.kill(); the fake's sleep child kept the pipes and Process.wait() blocked 5 s; switched to start_new_session + killpg.
+redone: corrupt-db test expected the stale -wal to be moved; SQLite deletes it on close of the refused connection; test rewritten plus a direct _quarantine() test for sidecars another process keeps alive.
+redone: test_hook opened a second fake mailbox on one socket, and the detached no-claude case called sleep under PATH=/nonexistent (passed by a race); fixed.
+redone: one test_full run failed one timing assertion at load average 43 (test not captured, not reproduced in 5 runs); all timing bounds reworked: hook reply wait measured server-side, redaction parallelism proven with a barrier; recorded as 'repairs: 2.2' / 'repairs: 2.3' in 222af55.
+decided: hook.py imports duet_mailbox (config, protocol) instead of duplicating the layout; if wrong (Python 3.11 syntax lands in __init__/config/protocol), every hook run fails into hook.log with exit 0 and events are lost.
+decided: .lost is one appended count per rotation, summed by protocol.lost_count(); if wrong, a T033 reader that expects a single integer misreads it.
+decided: gitleaks runs with --ignore-gitleaks-allow, --exit-code 42, cwd '/'; if wrong, a 'gitleaks:allow' in a prompt would switch a rule off.
+decided: intake also answers bad_request and internal; the hook neither spools nor fails on any error but write_failed; if wrong, events hit by a handler bug are not kept in the spool.
+decided: events and messages keep NO ACTION toward sessions; if wrong, T019's purge fails until it deletes a session's messages first.
+decided: TokenReader re-reads on (inode, mtime_ns, mode), not mtime_ns alone; if wrong, a chmod 644 on config.json would keep authorising until the next edit.
+decided: liveness calls ps per pid and leaves a session alive on any ps error; if wrong, one bad pid in a batched 'ps -p a,b' would blank the output and mark every session lost.
+
+### S1 — dispatch 1 (2026-12-18)
+`kind=bundle agent=implementer tier=strong model=claude-opus-5-5 effort=xhigh turns=70 minutes=30.7 input=140 cache_write=558586 cache_read=13196575 output=160042`
