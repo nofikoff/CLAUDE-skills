@@ -12,12 +12,14 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .protocol import clip_text, utc_now
 
 SCHEMA_VERSION = 1
 DEFAULT_BUSY_TIMEOUT_MS = 1000
+RETENTION = timedelta(days=30)
 SESSION_STATES = ("idle", "working", "waiting_permission", "waiting_input", "ended", "lost")
 TERMINAL_STATES = ("ended", "lost")
 EVENT_KINDS = ("prompt", "result", "from_duet", "notice")
@@ -437,6 +439,31 @@ class Store:
         """Duet has read up to `event_id`; never moves back, so a slower concurrent read cannot undo a faster one."""
         with self._writing() as conn:
             conn.execute("UPDATE cursor SET last_event_id = MAX(last_event_id, ?) WHERE id = 1", (event_id,))
+
+    def purge(self, *, now: datetime | None = None) -> dict[str, int]:
+        """One retention pass (data-model.md §Retention); rows removed per table.
+
+        Events and messages reference their session with NO ACTION, so they go first and the sessions they
+        leave empty go last.
+        """
+        now = now or datetime.now(timezone.utc)
+        cutoff = (now - RETENTION).isoformat(timespec="milliseconds")
+        with self._writing() as conn:
+            removed = {
+                "events": conn.execute("DELETE FROM events WHERE at < ?", (cutoff,)).rowcount,
+                "messages": conn.execute(
+                    "DELETE FROM messages WHERE status IN ('delivered', 'undelivered') AND created_at < ?",
+                    (cutoff,)).rowcount,
+                "access_log": conn.execute("DELETE FROM access_log WHERE at < ?", (cutoff,)).rowcount,
+                "sessions": conn.execute(
+                    f"DELETE FROM sessions WHERE state IN ({_in(TERMINAL_STATES)}) "
+                    "AND NOT EXISTS (SELECT 1 FROM events WHERE events.session = sessions.id) "
+                    "AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.session = sessions.id)").rowcount,
+            }
+            conn.execute("INSERT INTO meta (key, value) VALUES ('last_purge', ?) "
+                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                         (now.astimezone(timezone.utc).isoformat(timespec="milliseconds"),))
+        return removed
 
     def log_access(self, *, tool: str, target: str | None, text_len: int | None, client_ip: str | None,
                    outcome: str, at: str | None = None) -> None:

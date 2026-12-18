@@ -199,6 +199,18 @@ class LifespanTest(MailboxCase):
         job()
         self.assertEqual(mailbox.store.session(row.id).state, "lost")
 
+    def test_retention_is_scheduled_every_hour_and_purges_the_journal(self):
+        mailbox = server.Mailbox(self.layout, self.settings)
+        jobs = {name: (interval, fn) for interval, name, fn in mailbox.scheduler.jobs}
+        self.assertEqual(jobs["purge"][0], 3600)
+        self.client(mailbox)
+        row, _ = sessions.ensure_session(mailbox.store, pid=1, proc_start="x", cwd="/tmp/p", at=protocol.utc_now())
+        old = mailbox.store.add_event(session=row.id, kind="prompt", text="старое", at="2026-01-01T00:00:00.000+00:00")
+        jobs["purge"][1]()
+        with mailbox.store.reading() as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM events WHERE id = ?", (old,)).fetchone())
+            self.assertIsNotNone(conn.execute("SELECT value FROM meta WHERE key = 'last_purge'").fetchone())
+
     def test_without_gitleaks_the_mailbox_still_starts_and_says_why(self):
         settings = config.Config(token="tok", port=8932, gitleaks=str(self.tmp / "no-gitleaks"))
         with self.assertLogs("duet_mailbox.server", level="WARNING") as caught:

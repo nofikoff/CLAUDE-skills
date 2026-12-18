@@ -34,6 +34,7 @@ from duet_mailbox.store import Store  # noqa: E402
 log = logging.getLogger("duet_mailbox.server")
 
 LIVENESS_SECONDS = 60
+PURGE_SECONDS = 3600
 LOG_BYTES = 1 << 20
 LOG_BACKUPS = 3
 
@@ -93,6 +94,7 @@ class Mailbox:
         self.redactor = redact.Redactor(settings.gitleaks, config=repo / ".gitleaks.toml", secrets_top=repo)
         self.scheduler = Scheduler()
         self.scheduler.every(LIVENESS_SECONDS, self.check_liveness, name="liveness")
+        self.scheduler.every(PURGE_SECONDS, self.purge, name="purge")
         self.mcp = MCPServer("duet-mailbox", version=VERSION)
         self.tools = tools.Tools(lambda: self.store, spool=layout.spool)
         tools.register(self.mcp, self.tools)
@@ -101,6 +103,11 @@ class Mailbox:
         lost = sessions.check_liveness(self.store)
         if lost:
             log.info("sessions lost: %s", lost)
+
+    def purge(self) -> None:
+        removed = self.store.purge()
+        if any(removed.values()):
+            log.info("retention removed %s", removed)
 
     @contextlib.asynccontextmanager
     async def lifespan(self, app: Starlette) -> AsyncIterator[None]:

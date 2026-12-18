@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -244,6 +245,90 @@ class WriteErrorTest(StoreCase):
 
     def test_store_write_error_is_a_store_error(self):
         self.assertTrue(issubclass(StoreWriteError, store_module.StoreError))
+
+
+class PurgeTest(StoreCase):
+    """30-day retention (tasks.md T019, FR-011, FR-029, SC-007, data-model.md §Retention)."""
+
+    NOW = datetime(2026, 12, 18, 21, 0, tzinfo=timezone.utc)
+
+    def ago(self, days: float) -> str:
+        return (self.NOW - timedelta(days=days)).isoformat(timespec="milliseconds")
+
+    def setUp(self):
+        super().setUp()
+        self.store = self.open()
+        self.conn = self.raw()
+
+    def session(self, pid, state="idle"):
+        session_id = add_session(self.path, pid=pid, name=f"proj-{pid}")
+        if state != "idle":
+            self.store.transition(session_id, lambda current: state, at=self.ago(0))
+        return session_id
+
+    def message(self, session, status, days):
+        cur = self.conn.execute("INSERT INTO messages (session, text, created_at, status) VALUES (?, 'm', ?, ?)",
+                                (session, self.ago(days), status))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def ids(self, table):
+        return sorted(row[0] for row in self.conn.execute(f"SELECT id FROM {table}"))
+
+    def test_events_older_than_30_days_go_with_their_search_rows_and_29_days_stay(self):
+        session = self.session(1)
+        old = self.store.add_event(session=session, kind="prompt", text="старый импорт", at=self.ago(31))
+        kept = self.store.add_event(session=session, kind="prompt", text="свежий импорт", at=self.ago(29))
+        self.store.purge(now=self.NOW)
+        self.assertEqual(self.ids("events"), [kept])
+        matches = [row[0] for row in self.conn.execute("SELECT rowid FROM events_fts WHERE events_fts MATCH 'импорт'")]
+        self.assertEqual(matches, [kept])
+        self.assertNotIn(old, matches)
+        self.conn.execute("INSERT INTO events_fts (events_fts) VALUES ('integrity-check')")
+
+    def test_finished_messages_and_access_rows_older_than_30_days_go(self):
+        session = self.session(1)
+        self.store.add_event(session=session, kind="prompt", text="x", at=self.ago(1))
+        gone = [self.message(session, "delivered", 31), self.message(session, "undelivered", 31)]
+        kept = [self.message(session, "delivered", 29), self.message(session, "queued", 31)]
+        self.store.log_access(tool="status", target=None, text_len=None, client_ip=None, outcome="ok",
+                              at=self.ago(31))
+        self.store.log_access(tool="status", target=None, text_len=None, client_ip=None, outcome="ok",
+                              at=self.ago(29))
+        self.store.purge(now=self.NOW)
+        self.assertEqual(self.ids("messages"), sorted(kept))
+        self.assertTrue(set(gone).isdisjoint(self.ids("messages")))
+        self.assertEqual([row[0] for row in self.conn.execute("SELECT at FROM access_log")], [self.ago(29)])
+
+    def test_a_reply_link_to_a_purged_message_is_cleared(self):
+        session = self.session(1)
+        message = self.message(session, "delivered", 31)
+        reply = self.store.add_event(session=session, kind="result", text="ответ", at=self.ago(1), reply_to=message)
+        self.store.purge(now=self.NOW)
+        self.assertEqual(self.conn.execute("SELECT reply_to FROM events WHERE id = ?", (reply,)).fetchone(), (None,))
+
+    def test_finished_sessions_left_without_events_go_after_their_rows(self):
+        emptied = self.session(1, "ended")
+        self.store.add_event(session=emptied, kind="prompt", text="x", at=self.ago(31))
+        self.message(emptied, "delivered", 31)
+        lost = self.session(2, "lost")
+        busy = self.session(3, "ended")
+        self.store.add_event(session=busy, kind="prompt", text="x", at=self.ago(2))
+        live = self.session(4)
+        self.store.purge(now=self.NOW)
+        self.assertEqual(self.ids("sessions"), sorted([busy, live]))
+        self.assertNotIn(lost, self.ids("sessions"))
+
+    def test_the_pass_is_recorded(self):
+        self.store.purge(now=self.NOW)
+        row = self.conn.execute("SELECT value FROM meta WHERE key = 'last_purge'").fetchone()
+        self.assertEqual(row[0], self.NOW.isoformat(timespec="milliseconds"))
+
+    def test_the_counts_are_returned(self):
+        session = self.session(1, "lost")
+        self.store.add_event(session=session, kind="prompt", text="x", at=self.ago(40))
+        self.assertEqual(self.store.purge(now=self.NOW),
+                         {"events": 1, "messages": 0, "access_log": 0, "sessions": 1})
 
 
 class TimestampTest(StoreCase):
