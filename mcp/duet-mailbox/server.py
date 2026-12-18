@@ -29,11 +29,13 @@ from starlette.applications import Starlette  # noqa: E402
 
 from duet_mailbox import VERSION, config, http, redact, sessions, tools  # noqa: E402
 from duet_mailbox.intake import Delivery, Intake  # noqa: E402
+from duet_mailbox.spool import SpoolIntake  # noqa: E402
 from duet_mailbox.store import Store  # noqa: E402
 
 log = logging.getLogger("duet_mailbox.server")
 
 LIVENESS_SECONDS = 60
+SPOOL_SECONDS = 60
 PURGE_SECONDS = 3600
 LOG_BYTES = 1 << 20
 LOG_BACKUPS = 3
@@ -95,6 +97,7 @@ class Mailbox:
         self.redactor = redact.Redactor(settings.gitleaks, config=repo / ".gitleaks.toml", secrets_top=repo)
         self.scheduler = Scheduler()
         self.scheduler.every(LIVENESS_SECONDS, self.check_liveness, name="liveness")
+        self.scheduler.every(SPOOL_SECONDS, self.take_spool, name="spool")
         self.scheduler.every(PURGE_SECONDS, self.purge, name="purge")
         self.mcp = MCPServer("duet-mailbox", version=VERSION)
         self.tools = tools.Tools(lambda: self.store, spool=layout.spool, wake=self.wake)
@@ -108,6 +111,12 @@ class Mailbox:
         lost = sessions.check_liveness(self.store)
         if lost:
             log.info("sessions lost: %s", lost)
+
+    async def take_spool(self) -> None:
+        # Through the socket's own observe handler, so a spooled event and a delivered one land alike.
+        taken = await SpoolIntake(self.layout.spool, self.delivery.observer, self.store).take()
+        if taken:
+            log.info("spool: %d events taken", taken)
 
     def purge(self) -> None:
         removed = self.store.purge()

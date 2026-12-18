@@ -211,6 +211,20 @@ class LifespanTest(MailboxCase):
             self.assertIsNone(conn.execute("SELECT 1 FROM events WHERE id = ?", (old,)).fetchone())
             self.assertIsNotNone(conn.execute("SELECT value FROM meta WHERE key = 'last_purge'").fetchone())
 
+    def test_spool_is_taken_at_start_and_then_every_minute(self):
+        mailbox = server.Mailbox(self.layout, self.settings)
+        self.assertIn((60, "spool"), [(interval, name) for interval, name, _ in mailbox.scheduler.jobs])
+        request = observe_request("пока почтовый ящик стоял")
+        stem = protocol.spool_stem(request["pid"], request["proc_start"])
+        (self.layout.spool / (stem + ".jsonl")).write_bytes(json.dumps(request).encode("utf-8") + b"\n")
+        self.client(mailbox)
+        deadline = time.monotonic() + 10
+        while list(self.layout.spool.iterdir()) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(list(self.layout.spool.iterdir()), [])
+        with mailbox.store.reading() as conn:
+            self.assertEqual(conn.execute("SELECT kind, at FROM events").fetchall(), [("prompt", request["at"])])
+
     def test_without_gitleaks_the_mailbox_still_starts_and_says_why(self):
         settings = config.Config(token="tok", port=8932, gitleaks=str(self.tmp / "no-gitleaks"))
         with self.assertLogs("duet_mailbox.server", level="WARNING") as caught:
