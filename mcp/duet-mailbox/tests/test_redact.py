@@ -119,11 +119,20 @@ class DetectionTest(RedactCase):
         self.assertEqual(await self.redactor().redact(text), text)
 
     async def test_calls_run_in_parallel(self):
-        redactor = self.redactor(self.fake_gitleaks("sleep 0.5\necho '[]'\n"))
-        started = time.monotonic()
+        # A barrier, not a stopwatch: each fake answers only once all four have started, so calls made one
+        # after another would time out, however loaded the machine is.
+        started = self.tmp / "started"
+        started.mkdir()
+        redactor = self.redactor(self.fake_gitleaks(
+            f'/usr/bin/touch "{started}/$$"\n'
+            "i=0\n"
+            f'while [ "$(/bin/ls "{started}" | /usr/bin/wc -l)" -lt 4 ] && [ $i -lt 400 ]; do\n'
+            "  /bin/sleep 0.05; i=$((i+1))\n"
+            "done\n"
+            f'[ "$(/bin/ls "{started}" | /usr/bin/wc -l)" -ge 4 ] || exit 1\n'
+            "echo '[]'\n"), timeout=30)
         results = await asyncio.gather(*(redactor.redact(f"текст {n}") for n in range(4)))
         self.assertEqual(results, [f"текст {n}" for n in range(4)])
-        self.assertLess(time.monotonic() - started, 1.5)
 
 
 class FailureTest(RedactCase):
@@ -136,11 +145,11 @@ class FailureTest(RedactCase):
             await self.redactor(None).redact("текст")
 
     async def test_timeout(self):
-        redactor = self.redactor(self.fake_gitleaks("sleep 5\necho '[]'\n"), timeout=0.3)
+        redactor = self.redactor(self.fake_gitleaks("sleep 10\necho '[]'\n"), timeout=0.3)
         started = time.monotonic()
         with self.assertRaises(RedactionError):
             await redactor.redact("текст")
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, 5)  # the fake's sleep child would hold the pipes 10 s
 
     async def test_error_exit_code(self):
         with self.assertRaises(RedactionError):

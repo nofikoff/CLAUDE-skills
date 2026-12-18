@@ -116,8 +116,8 @@ class FramingTest(IntakeCase):
         await self.intake.start()
         waiting = asyncio.create_task(self.ask({"op": "wait", "v": PROTOCOL_VERSION}))
         await asyncio.sleep(0.05)
-        self.assertEqual(await asyncio.wait_for(self.ask({"op": "observe", "v": PROTOCOL_VERSION}), 1),
-                         {"ok": True})
+        self.assertEqual(await asyncio.wait_for(self.ask({"op": "observe", "v": PROTOCOL_VERSION}), 5),
+                         {"ok": True})  # the held `wait` would never answer: any bound short of forever works
         release.set()
         self.assertEqual(await waiting, {"messages": []})
 

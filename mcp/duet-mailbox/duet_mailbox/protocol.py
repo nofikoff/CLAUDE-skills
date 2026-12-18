@@ -1,13 +1,18 @@
-"""What hook.py and the mailbox must agree on byte for byte: text limit, timestamp form, process start time.
+"""What hook.py and the mailbox must agree on byte for byte: text limit, timestamp form, process start time, spool.
 
 Python 3.9, stdlib only: hook.py imports it under the system interpreter (ADR-012).
 """
 import math
+import os
+import re
 import subprocess
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 MAX_TEXT_BYTES = 64 * 1024
+SPOOL_ROTATE_BYTES = 512 * 1024
 # Absolute path and the C locale: a session started from an IDE runs hooks with a cut-down PATH (FR-012), and
 # `lstart` is printed in the locale's language.
 PS = "/bin/ps"
@@ -40,6 +45,36 @@ def proc_start(pid: int) -> Optional[str]:
 
 def same_start(left: Optional[str], right: Optional[str]) -> bool:
     return left is not None and right is not None and left.split() == right.split()
+
+
+# --- spool (data-model.md §Spool) ----------------------------------------------------------------------------
+# Files of one session share the stem `<pid>-<start>`: `.jsonl` is written, `.1` is the rotated older half,
+# `.lost` counts the lines a rotation overwrote.
+
+
+def spool_stem(pid: int, start: str) -> str:
+    try:
+        stamp = time.strftime("%Y%m%dT%H%M%S", time.strptime(" ".join(start.split()), "%a %b %d %H:%M:%S %Y"))
+    except ValueError:
+        stamp = re.sub(r"[^0-9A-Za-z]+", "-", start).strip("-")
+    return f"{int(pid)}-{stamp}"
+
+
+def add_lost(path: Path, count: int) -> None:
+    """One appended line per rotation: two hooks of a session never rewrite each other's count."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, f"{int(count)}\n".encode("ascii"))
+    finally:
+        os.close(fd)
+
+
+def lost_count(path: Path) -> int:
+    try:
+        lines = Path(path).read_bytes().split(b"\n")
+    except FileNotFoundError:
+        return 0
+    return sum(int(line) for line in lines if line.strip().isdigit())
 
 
 def utc_now() -> str:
