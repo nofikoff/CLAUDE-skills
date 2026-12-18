@@ -78,6 +78,11 @@ None of the three leaves a trace in a `specs/NNN-*` package, so `/speckit-gates`
 - **Asking the author to sign in names the account in the same sentence** — the email or login, and what it holds that the task needs. A service where the task needs two accounts gets the second one a tab in its own `isolatedContext` (`browser_tabs` `action: "new"`), so one sign-in does not log the other out. Case: 2026-12-18, Console balances of two API keys under two accounts; «войди в Console» without the account cost the author a wrong sign-in and a correction.
 - A saved service shows its login page → the session expired or the service rejected the cookie (Google device-bound sessions); ask the user to sign in, do not retry.
 
+## Duet mailbox
+- **Every interactive session on this Mac is journalled for Duet**: nine hook entries of `~/.claude/mcp/duet-mailbox/hook.py` sit in the shared `~/.claude/settings.json` and run in every repository and under every cswap account; secrets are cut before the journal (`~/.claude/duet-mailbox/`, outside the public tree). Their entries are edited by the main session only — `hooks/scope_check.sh` denies `settings.json` to subagents. Operations, token leak and rollback: `~/.claude/mcp/duet-mailbox/README.md`.
+- **Stop hook feedback or a wake-up that starts «Сообщение автора через Duet:» is the author writing through Duet**, delivered at the end of a turn or into an idle session; the next answer is linked to it in the journal.
+- **The mailbox token never enters a session's context**: no `duetctl.py rotate-token`, no read of `~/.claude/duet-mailbox/config.json` — a command's output lands in the transcript (FR-016 of `specs/023-duet-mailbox`). The author rotates it in their own terminal.
+
 ## PageSpeed Insights API
 - Ключ — `~/.claude/.psi-key` (chmod 600), передаётся заголовком `X-goog-api-key`, в контекст и файлы не выводится. Создан 2026-11-18 командой `gcloud services api-keys create` в облачном проекте личного Google-аккаунта (проект назван в `rules/private.md`), ограничен одним `pagespeedonline.googleapis.com`. Без ключа общая квота PSI отвечает 429. Читатель по умолчанию — `~/.claude/skills/landing/scripts/psi_fetch.py`.
 
