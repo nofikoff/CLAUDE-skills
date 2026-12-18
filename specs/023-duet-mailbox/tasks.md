@@ -387,8 +387,8 @@ Task: "T009 test_http.py + http.py"
 <!-- packed-for: bundle 600K -->
 
 - [x] S1 (~550K) Steps 1.1, 2.1, 2.2, 2.3, 2.4 — done 2026-12-18 21:27–22:02 (0h34m)
-- [ ] S2 (~500K) Steps 2.5, 2.6, 3.1, 3.2, 3.4 — **current**
-- [ ] S3 (~360K) Steps 4.1, 5.1, 6.1
+- [x] S2 (~500K) Steps 2.5, 2.6, 3.1, 3.2, 3.4 — done 2026-12-18 22:02–22:42 (0h40m)
+- [ ] S3 (~360K) Steps 4.1, 5.1, 6.1 — **current**
 
 ## Progress Log
 
