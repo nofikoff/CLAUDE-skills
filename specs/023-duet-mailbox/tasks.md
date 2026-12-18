@@ -431,3 +431,6 @@ decided: liveness calls ps per pid and leaves a session alive on any ps error; i
 
 ### S1 — dispatch 1 (2026-12-18)
 `kind=bundle agent=implementer tier=strong model=claude-opus-5-5 effort=xhigh turns=70 minutes=30.7 input=140 cache_write=558586 cache_read=13196575 output=160042`
+
+### S1 — dispatch 2 (2026-12-18)
+`kind=spec-verify agent=verifier model=claude-sonnet-5-5 effort=high turns=12 minutes=1.9 input=24 cache_write=75714 cache_read=535852 output=9830`
