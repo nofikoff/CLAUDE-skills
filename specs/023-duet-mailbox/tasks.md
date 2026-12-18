@@ -512,3 +512,6 @@ decided: the root CLAUDE.md also explains the «Сообщение автора 
 
 ### S3 — dispatch 5 (2026-12-18)
 `kind=bundle agent=implementer tier=strong model=claude-opus-5-5 effort=xhigh turns=55 minutes=31.3 input=110 cache_write=540593 cache_read=13875734 output=165361`
+
+### S3 — dispatch 6 (2026-12-18)
+`kind=spec-verify agent=verifier model=claude-sonnet-5-5 effort=high turns=19 minutes=4.3 input=38 cache_write=196506 cache_read=1100224 output=18107`
