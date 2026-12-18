@@ -13,10 +13,10 @@
 ```sh
 cd ~/.claude/mcp/duet-mailbox
 uv run --with 'mcp>=2,<3' python -m unittest discover -s tests          # почтовый ящик
-/usr/bin/python3 -I -m unittest tests/test_hook.py                       # hook на системном 3.9
+/usr/bin/python3 -I -m unittest discover -s tests -p 'test_hook.py'      # hook на системном 3.9
 ```
 
-Expected: все тесты проходят; `test_hook` — под Python 3.9.6.
+Expected: все тесты проходят; `test_hook` — под Python 3.9.6. Форма `-m unittest tests/test_hook.py` под `-I` не работает: `-I` убирает cwd из `sys.path`, и модуль `tests.test_hook` не импортируется (проверено 2026-12-18).
 
 ## 2. Local install, no tunnel
 
@@ -48,11 +48,11 @@ Expected: обе сессии в списке за ≤ 5 с после запр�
 
 ## 5. Public entrance (SC-006)
 
-1. Автор: named tunnel, DNS-запись и правило WAF в Cloudflare; `python3 duetctl.py install` (tunnel-agent).
+1. Named tunnel, DNS-запись и правило WAF в Cloudflare — основная сессия через Playwright в аккаунте автора; после `cloudflared tunnel route dns` удалить `~/.cloudflared/cert.pem`: для `tunnel run` нужен только файл credentials tunnel, а `cert.pem` управляет всеми tunnels аккаунта. Затем `python3 duetctl.py install --host <хост>` (tunnel-agent).
 2. С Mac: `curl -s -o /dev/null -w '%{http_code}' https://duet-mailbox.example.com/duet` → `403` (WAF: IP Mac не в диапазонах Anthropic).
 3. Локально: запрос без токена → `401`; с `Host: evil.example` → `421`; через туннель на `/other` → `404`.
 4. `python3 duetctl.py status` → строка «WAF: на месте (403)»; временно отключить правило в Cloudflare → «WAF: НЕТ (ответил почтовый ящик)» (FR-028).
-5. Автор: добавить custom connector в Duet (API key, `Authorization: Bearer`), спросить «чем я занят» — Duet перечисляет сессии из шага 3. Это же подтверждает, что Duet ходит из облака Anthropic (`research.md` R8).
+5. Автор в своём терминале: `python3 duetctl.py rotate-token` кладёт токен в буфер обмена и не печатает его (FR-016); добавить custom connector в Duet (API key, `Authorization: Bearer`), спросить «чем я занят» — Duet перечисляет сессии из шага 3. Это же подтверждает, что Duet ходит из облака Anthropic (`research.md` R8).
 
 ## 6. Degradation (US3, SC-005)
 

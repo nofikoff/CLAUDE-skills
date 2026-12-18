@@ -40,7 +40,7 @@ Hook из общего `~/.claude/settings.json` срабатывает в ка�
 | IV. Latin script for tech terms | complies: описания инструментов и пометки — по `rules/response-style.md` §Terminology |
 | V. Density | complies |
 | VI. Writes go through Edit/Write | complies: правку `settings.json` делает основная сессия через Edit (`hooks/scope_check.sh` запрещает её субагентам); launchd plist и конфиг tunnel пишет программа `duetctl.py` вне репозитория — это запись программы, не агента |
-| VII. Plan scope is the authored root | complies: `tasks.md` после `/plan-fix` назовёт корни `mcp/**`, `settings.json`, `CLAUDE.md`, `docs/**` |
+| VII. Plan scope is the authored root | complies: шаги с кодом в `tasks.md` называют корень `mcp/**`; шаг документов — `mcp/duet-mailbox/README.md`, `CLAUDE.md`, `.claude/CLAUDE.md`; `settings.json` пишет основная сессия вне прогона (`skip: true`) |
 
 ADRs, по `adr_affects.py match` для путей плана:
 
@@ -92,6 +92,8 @@ mcp/duet-mailbox/
 │   ├── tools.py             # MCP-инструменты Duet
 │   └── http.py              # Starlette: Bearer-middleware, allowed_hosts, монтирование MCP
 └── tests/
+    ├── test_config.py
+    ├── test_duetctl.py
     ├── test_store.py
     ├── test_sessions.py
     ├── test_intake.py
@@ -103,9 +105,10 @@ mcp/duet-mailbox/
 
 settings.json                # девять записей hooks на семи событиях (contracts/settings-hooks.md)
 CLAUDE.md                    # раздел о почтовом ящике рядом с §Playwright MCP
+.claude/CLAUDE.md            # строка карты: изменение mcp/duet-mailbox → README и contracts/
 ```
 
-Вне репозитория (пишет `duetctl.py install`): `~/Library/LaunchAgents/local.claude.duet-mailbox.plist`, `~/Library/LaunchAgents/local.claude.duet-tunnel.plist`, `~/.claude/duet-mailbox/` (состояние, конфиг tunnel, логи). Вне репозитория руками автора: named tunnel и запись DNS в Cloudflare, правило WAF, connector в Duet, хост в списке алиасов приватного репозитория.
+Вне репозитория (пишет `duetctl.py install`): `~/Library/LaunchAgents/local.claude.duet-mailbox.plist`, `~/Library/LaunchAgents/local.claude.duet-tunnel.plist`, `~/.claude/duet-mailbox/` (состояние, конфиг tunnel, логи). Вне репозитория: named tunnel, запись DNS и правило WAF в Cloudflare — основная сессия через Playwright в аккаунте автора; connector в Duet — автор; хост в списке алиасов приватного репозитория — уже есть (проверено 2026-12-18).
 
 **Structure Decision**: один каталог `mcp/duet-mailbox/` по образцу `mcp/playwright/` и `mcp/gsheets/`: сервер, hook и CLI держатся вместе, потому что делят протокол сокета и схему. Hook лежит здесь, а не в `hooks/`: `hooks/scope_check.sh` запрещает субагентам писать в `hooks/**`, а hook меняется вместе с протоколом. Каталог публичный: в коде нет хоста и токена (`config.json` в каталоге состояния).
 
