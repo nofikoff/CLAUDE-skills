@@ -233,6 +233,78 @@ class LifespanTest(MailboxCase):
         self.assertEqual([(event["kind"], event["text"]) for event in group["events"]], [("prompt", "почини импорт")])
 
 
+class DeliveryChainTest(MailboxCase):
+    """send over HTTP -> queue -> system-python hook.py deliver and wait -> the session's stdout and stderr."""
+
+    FRAME = "Сообщение автора через Duet:"
+
+    def setUp(self):
+        super().setUp()
+        self.mailbox = server.Mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
+        self.http = self.client(self.mailbox)
+        self.env = {"PATH": "/nonexistent", "HOME": str(self.tmp), "DUET_MAILBOX_HOME": str(self.layout.home),
+                    "CLAUDE_CODE_SESSION_ATTENDED": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",
+                    "CLAUDE_PID": str(os.getpid())}
+
+    def hook(self, op, payload, background=False):
+        command = ["/usr/bin/python3", "-I", str(ROOT / "hook.py"), op]
+        if background:
+            given = self.tmp / "wait-input.json"
+            given.write_text(json.dumps(payload), encoding="utf-8")
+            with open(str(given), "rb") as stdin:
+                proc = subprocess.Popen(command, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        env=self.env)
+            self.addCleanup(lambda: proc.poll() is None and proc.kill())
+            return proc
+        return subprocess.run(command, input=json.dumps(payload).encode(), env=self.env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=20)
+
+    def call(self, name, arguments):
+        response = self.http.post("/duet", json=rpc("tools/call", {"name": name, "arguments": arguments}),
+                                  headers={"Accept": ACCEPT, "Authorization": "Bearer tok"})
+        result = response.json()["result"]
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]
+
+    def journal(self):
+        with self.mailbox.store.reading() as conn:
+            return conn.execute("SELECT kind, text, reply_to FROM events ORDER BY id").fetchall()
+
+    def until(self, predicate, what):
+        deadline = time.monotonic() + 10
+        while not predicate():
+            self.assertLess(time.monotonic(), deadline, what)
+            time.sleep(0.02)
+
+    def test_a_message_reaches_a_working_session_at_its_stop_and_an_idle_one_through_its_waiter(self):
+        stop = {"hook_event_name": "Stop", "session_id": "conv-1", "cwd": "/Users/x/proj", "version": "2.1.352"}
+        prompt = {"hook_event_name": "UserPromptSubmit", "session_id": "conv-1", "cwd": "/Users/x/proj",
+                  "prompt": "почини импорт", "version": "2.1.352"}
+        self.assertEqual(self.hook("observe", prompt).returncode, 0)
+        [session] = self.call("list_sessions", {})["sessions"]
+
+        first = self.call("send", {"to": session["name"], "text": "проверь сборку"})
+        self.assertEqual((first["status"], first["session_state"]), ("queued", "working"))
+        ended = self.hook("deliver", dict(stop, last_assistant_message="импорт починен", stop_hook_active=False))
+        self.assertEqual(json.loads(ended.stdout), {"decision": "block", "reason": self.FRAME + "\nпроверь сборку"})
+
+        self.hook("deliver", dict(stop, last_assistant_message="сборка зелёная", stop_hook_active=True))
+        waiter = self.hook("wait", dict(stop, last_assistant_message="сборка зелёная"), background=True)
+        self.until(lambda: self.mailbox.delivery.waiting, "the waiter registered")
+        second = self.call("send", {"to": session["name"], "text": "выложи отчёт"})
+        self.assertEqual(second["session_state"], "idle")
+        out, err = waiter.communicate(timeout=10)
+        self.assertEqual((waiter.returncode, out), (2, b""), err)
+        self.assertEqual(err.decode("utf-8").strip(), self.FRAME + "\nвыложи отчёт")
+
+        expected = [("prompt", "почини импорт", None), ("result", "импорт починен", None),
+                    ("from_duet", "проверь сборку", None), ("result", "сборка зелёная", first["message_id"]),
+                    ("from_duet", "выложи отчёт", None)]
+        self.until(lambda: len(self.journal()) == len(expected), "the journal of both deliveries")
+        self.assertEqual(self.journal(), expected)
+        self.assertEqual(list(self.layout.spool.iterdir()), [], "a hook fell back to the spool")
+
+
 class LoggingTest(unittest.TestCase):
     def test_mailbox_log_rotates_by_size(self):
         tmp = short_tmp()

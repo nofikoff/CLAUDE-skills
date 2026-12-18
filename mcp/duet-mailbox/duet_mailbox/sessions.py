@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from .protocol import ProcessCheckError, proc_start as ps_proc_start, same_start, utc_now
-from .store import TERMINAL_STATES, SessionRow, Store
+from .store import TERMINAL_STATES, Claim, SessionRow, Store
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +60,19 @@ def next_state(current: str, event: str, detail: Mapping[str, Any] | None = None
     else:
         target = None
     return target if target != current else None
+
+
+def claim(store: Store, session: int, *, by: str, at: str | None = None) -> Claim:
+    """Take the queue of `session` for one batch (contracts/hook-socket.md §Claim semantics).
+
+    `stop`: the deliver of a Stop, while the turn still runs; the Stop's own result then keeps the turn going.
+    `waiter`: only an idle session, which the batch wakes into a turn.
+    """
+    at = at or utc_now()
+    if by == "waiter":
+        return store.claim(session, by=by, at=at, only_in="idle",
+                           decide=lambda current: next_state(current, DELIVERED))
+    return store.claim(session, by=by, at=at)
 
 
 def apply_event(store: Store, session: int, event: str, detail: Mapping[str, Any] | None,

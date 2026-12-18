@@ -1,4 +1,4 @@
-"""hook.py, common path (tasks.md T008, contracts/hook-socket.md, contracts/settings-hooks.md).
+"""hook.py (tasks.md T008, T027, T028, contracts/hook-socket.md, contracts/settings-hooks.md).
 
 Runs under /usr/bin/python3 3.9 as well as under uv: keep the syntax 3.9. Every case starts the hook as Claude Code
 does, `/usr/bin/python3 -I hook.py <op>`, with PATH=/nonexistent and an environment built from scratch, so the
@@ -7,6 +7,7 @@ CLAUDE_* variables of the session running the tests never leak in.
 import json
 import os
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
@@ -25,6 +26,11 @@ HOOK = ROOT / "hook.py"
 PYTHON = "/usr/bin/python3"
 ME = os.getpid()
 MY_START = protocol.proc_start(ME)
+FRAME = "Сообщение автора через Duet:"
+# Answers a FakeMailbox gives instead of a line: keep the connection until the client leaves or the test ends;
+# close it unanswered, as a restarting mailbox does.
+HOLD = "hold"
+CLOSE = "close"
 
 
 class FakeMailbox:
@@ -32,18 +38,33 @@ class FakeMailbox:
 
     def __init__(self, path, answer=None, silent=False):
         self.requests = []
-        self.held = []  # silent: seconds each client kept the connection after its request, measured here
+        self.times = []  # time.monotonic() of each request
+        self.held = []  # silent or HOLD: seconds each client kept the connection after its request
         self.answer = answer or (lambda request: {"ok": True})
         self.silent = silent
         self.release = threading.Event()
         outer = self
 
         class Handler(socketserver.StreamRequestHandler):
+            def hold(self):
+                received = time.monotonic()
+                self.connection.settimeout(0.05)
+                while not outer.release.is_set():
+                    try:
+                        if not self.connection.recv(1):
+                            break  # the client left
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                outer.held.append(time.monotonic() - received)
+
             def handle(self):
                 line = self.rfile.readline()
                 if not line:
                     return
                 outer.requests.append(json.loads(line.decode("utf-8")))
+                outer.times.append(time.monotonic())
                 if outer.silent:
                     received = time.monotonic()
                     self.connection.settimeout(5)
@@ -53,7 +74,11 @@ class FakeMailbox:
                         pass
                     outer.held.append(time.monotonic() - received)
                     return
-                self.wfile.write(json.dumps(outer.answer(outer.requests[-1])).encode("utf-8") + b"\n")
+                reply = outer.answer(outer.requests[-1])
+                if reply == HOLD:
+                    self.hold()
+                elif reply != CLOSE:
+                    self.wfile.write(json.dumps(reply).encode("utf-8") + b"\n")
 
         self.server = socketserver.ThreadingUnixStreamServer(str(path), Handler)
         self.server.daemon_threads = True
@@ -99,6 +124,29 @@ class HookCase(unittest.TestCase):
                               stderr=subprocess.PIPE, env=self.env(**env), cwd=str(self.tmp), timeout=20)
         return proc, time.monotonic() - started
 
+    def start_hook(self, op, payload, **env):
+        """The hook in the background, as `asyncRewake` runs `wait`; stdin from a file, so communicate() works."""
+        given = self.tmp / "hook-input.json"
+        given.write_text(json.dumps(payload), encoding="utf-8")
+        with open(str(given), "rb") as stdin:
+            proc = subprocess.Popen([PYTHON, "-I", str(HOOK), op], stdin=stdin, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, env=self.env(**env), cwd=str(self.tmp))
+
+        def stop():
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=10)
+
+        self.addCleanup(stop)
+        return proc
+
+    def until(self, predicate, what, timeout=10):
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            if time.monotonic() > deadline:
+                self.fail("not reached within %g s: %s" % (timeout, what))
+            time.sleep(0.01)
+
     def assert_quiet_exit(self, proc):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout, b"")
@@ -120,6 +168,17 @@ def prompt(text="почини импорт", **extra):
                "prompt": text, "session_title": "Импорт", "version": "2.1.352"}
     payload.update(extra)
     return payload
+
+
+def stop(text="готово", active=False, **extra):
+    payload = {"hook_event_name": "Stop", "session_id": "conv-1", "cwd": "/Users/x/proj",
+               "last_assistant_message": text, "stop_hook_active": active, "version": "2.1.352"}
+    payload.update(extra)
+    return payload
+
+
+def batch(*texts):
+    return {"messages": [{"id": n, "text": text} for n, text in enumerate(texts, start=1)]}
 
 
 class InstallationTest(HookCase):
@@ -393,14 +452,121 @@ class SpoolTest(HookCase):
         self.assertFalse(Path(str(self.stem()) + ".1").exists())
 
 
-class LaterSubcommandsTest(HookCase):
-    def test_deliver_and_wait_exit_0_with_empty_stdout(self):
-        box = self.mailbox()
-        for op in ("deliver", "wait"):
-            proc, elapsed = self.run_hook(op, {"hook_event_name": "Stop", "session_id": "c", "cwd": "/p",
-                                               "last_assistant_message": "x", "stop_hook_active": False})
-            self.assert_quiet_exit(proc)
-            self.assertLess(elapsed, 5)
+class DeliverTest(HookCase):
+    def test_messages_block_the_stop_with_one_framed_text(self):
+        box = self.mailbox(answer=lambda request: batch("первое", "второе"))
+        proc, _ = self.run_hook("deliver", stop("ответ хода"))
+        self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+        self.assertEqual(json.loads(proc.stdout.decode("utf-8")),
+                         {"decision": "block", "reason": FRAME + "\nпервое\n\nвторое"})
+        [request] = box.requests
+        self.assertEqual((request["op"], request["result_text"], request["stop_hook_active"]),
+                         ("deliver", "ответ хода", False))
+        self.assertRegex(request["uid"], r"^[0-9a-f]{32}$")
+        self.assertEqual((request["pid"], request["proc_start"], request["session_id"]), (ME, MY_START, "conv-1"))
+        self.assertNotIn("text", request)
+        self.assertEqual(self.spool_lines(), [])
+
+    def test_an_empty_queue_prints_nothing(self):
+        self.mailbox(answer=lambda request: {"messages": []})
+        self.assert_quiet_exit(self.run_hook("deliver", stop())[0])
+
+    def test_a_continuation_is_reported_to_the_mailbox(self):
+        box = self.mailbox(answer=lambda request: {"messages": []})
+        self.assert_quiet_exit(self.run_hook("deliver", stop(active=True))[0])
+        self.assertIs(box.requests[0]["stop_hook_active"], True)
+
+    def test_no_mailbox_spools_the_stop_as_an_observe_line(self):
+        proc, elapsed = self.run_hook("deliver", stop("ответ хода"))
+        self.assert_quiet_exit(proc)
+        [line] = self.spool_lines()
+        self.assertEqual((line["op"], line["event"], line["text"]), ("observe", "Stop", "ответ хода"))
+        self.assertNotIn("result_text", line)
+        self.assertNotIn("stop_hook_active", line)
+        self.assertLess(elapsed, 5)  # a missing socket fails the connect at once; this bound only catches a hang
+
+    def test_a_silent_mailbox_is_left_after_the_deliver_budget(self):
+        box = self.mailbox(silent=True)
+        proc, _ = self.run_hook("deliver", stop("ответ хода"))
+        self.assert_quiet_exit(proc)
+        [line] = self.spool_lines()
+        self.assertEqual((line["op"], line["event"], line["text"], line["uid"]),
+                         ("observe", "Stop", "ответ хода", box.requests[0]["uid"]))
+        self.until(lambda: box.held, "the client left")
+        self.assertGreaterEqual(box.held[0], 1.4)
+        self.assertLess(box.held[0], 2.0)  # FR-012: the whole synchronous Stop within 2 s
+
+    def test_write_failed_spools_the_stop(self):
+        self.mailbox(answer=lambda request: {"error": "write_failed"})
+        self.assert_quiet_exit(self.run_hook("deliver", stop("ответ"))[0])
+        self.assertEqual([line["event"] for line in self.spool_lines()], ["Stop"])
+
+
+class WaitTest(HookCase):
+    def test_messages_wake_the_session_through_stderr_with_exit_2(self):
+        box = self.mailbox(answer=lambda request: batch("первое", "второе"))
+        proc, _ = self.run_hook("wait", stop())
+        self.assertEqual((proc.returncode, proc.stdout), (2, b""))
+        self.assertEqual(proc.stderr.decode("utf-8").strip(), FRAME + "\nпервое\n\nвторое")
+        [request] = box.requests
+        self.assertEqual((request["op"], request["v"], request["pid"], request["proc_start"], request["session_id"]),
+                         ("wait", PROTOCOL_VERSION, ME, MY_START, "conv-1"))
+        self.assertRegex(request["at"], r"^\d{4}-\d\d-\d\dT")
+
+    def test_superseded_and_cancel_end_the_wait_quietly(self):
+        for answer in ({"superseded": True}, {"cancel": True}):
+            with self.subTest(answer=answer):
+                box = self.mailbox(answer=lambda request, answer=answer: answer)
+                self.assert_quiet_exit(self.run_hook("wait", stop())[0])
+                self.assertEqual(len(box.requests), 1)
+                box.stop()
+                self.layout.sock.unlink()
+
+    def test_the_end_of_the_session_process_ends_the_wait(self):
+        box = self.mailbox(answer=lambda request: HOLD)
+        session = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(session.wait)
+        self.addCleanup(session.kill)
+        hook = self.start_hook("wait", stop(), CLAUDE_PID=str(session.pid))
+        self.until(lambda: box.requests, "the wait reached the mailbox")
+        killed = time.monotonic()
+        session.kill()
+        session.wait()
+        out, err = hook.communicate(timeout=35)
+        self.assertEqual((hook.returncode, out, err), (0, b"", b""))
+        self.assertLess(time.monotonic() - killed, 30)
+
+    def test_the_deadline_ends_the_wait(self):
+        box = self.mailbox(answer=lambda request: HOLD)
+        proc, _ = self.run_hook("wait", stop(), DUET_HOOK_WAIT_DEADLINE="1")
+        self.assert_quiet_exit(proc)
+        self.until(lambda: box.held, "the client left")
+        self.assertGreaterEqual(box.held[0], 0.9)
+
+    def test_a_restarted_mailbox_is_rejoined_and_its_message_wakes_the_session(self):
+        first = FakeMailbox(self.layout.sock, answer=lambda request: CLOSE)
+        self.addCleanup(first.stop)
+        hook = self.start_hook("wait", stop())
+        self.until(lambda: first.requests, "the first wait")
+        first.stop()
+        self.layout.sock.unlink()  # down: the hook must neither exit nor spin
+        time.sleep(1)
+        self.assertIsNone(hook.poll())
+        second = self.mailbox(answer=lambda request: batch("после перезапуска"))
+        out, err = hook.communicate(timeout=30)
+        self.assertEqual((hook.returncode, out), (2, b""), err)
+        self.assertEqual(err.decode("utf-8").strip(), FRAME + "\nпосле перезапуска")
+        self.assertEqual([request["op"] for request in second.requests], ["wait"])
+        self.assertGreaterEqual(second.times[0] - first.times[0], 9.5)  # one try per 10 s
+
+    def test_an_unsupported_version_ends_the_wait_and_is_logged(self):
+        self.mailbox(answer=lambda request: {"error": "unsupported_version"})
+        self.assert_quiet_exit(self.run_hook("wait", stop())[0])
+        self.assertIn("unsupported_version", self.hook_log())
+
+    def test_a_subagent_never_waits(self):
+        box = self.mailbox(answer=lambda request: HOLD)
+        self.assert_quiet_exit(self.run_hook("wait", stop(agent_id="agent-7"))[0])
         self.assertEqual(box.requests, [])
 
 

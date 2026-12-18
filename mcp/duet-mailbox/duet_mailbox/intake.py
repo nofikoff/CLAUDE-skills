@@ -1,25 +1,28 @@
 """Unix socket the hooks talk to: one JSON line in, one JSON line out (contracts/hook-socket.md).
 
-`Intake` owns framing, the protocol version check and the error answers the hook acts on; handlers of `observe`,
-`deliver` and `wait` are registered from outside. `Observer` is the `observe` handler.
+`Intake` owns framing, the protocol version check and the error answers the hook acts on; handlers are registered
+from outside. `Observer` is the `observe` handler; `Delivery` holds `deliver` and `wait` and owns the observer, since
+prompts, ends and idle transitions are what move its waiters.
 """
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import errno
 import json
 import logging
 import os
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from . import SUPPORTED_PROTOCOLS, sessions
+from .protocol import utc_now
 from .redact import NOT_RECORDED, RedactionError, Redactor
-from .store import Observation, Store, StoreWriteError
+from .store import TERMINAL_STATES, Claim, Observation, Store, StoreWriteError
 
 log = logging.getLogger(__name__)
 
@@ -41,14 +44,18 @@ class Intake:
     def __init__(self, sock_path: Path):
         self.sock_path = Path(sock_path)
         self._handlers: dict[str, Handler] = {}
+        self._held: set[str] = set()
         self._server: asyncio.AbstractServer | None = None
         self._clients: set[asyncio.StreamWriter] = set()
         self._inode: int | None = None
 
-    def register(self, op: str, handler: Handler) -> None:
+    def register(self, op: str, handler: Handler, *, held: bool = False) -> None:
+        """`held`: the handler may wait without bound (`wait`) and is cancelled once its client has left."""
         if op in self._handlers:
             raise ValueError(f"op {op!r} already has a handler")
         self._handlers[op] = handler
+        if held:
+            self._held.add(op)
 
     def _clear_stale(self) -> None:
         if not os.path.lexists(self.sock_path):
@@ -132,6 +139,8 @@ class Intake:
         if handler is None:
             return {"error": "unknown_op"}
         try:
+            if op in self._held:
+                return await _while_connected(handler(request), reader)
             return await handler(request)
         except BadRequest as exc:
             log.warning("%s refused: %s", op, exc)
@@ -141,6 +150,28 @@ class Intake:
         except Exception:
             log.exception("handler of %s failed", op)
             return {"error": "internal"}
+
+
+async def _while_connected(call: Coroutine[Any, Any, dict[str, Any]],
+                           reader: asyncio.StreamReader) -> dict[str, Any] | None:
+    """The answer of `call`, or None once the client has left (EOF): then `call` is cancelled."""
+    task = asyncio.ensure_future(call)
+    gone = asyncio.ensure_future(reader.read(1))
+    try:
+        done, _ = await asyncio.wait((task, gone), return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        task.cancel()
+        gone.cancel()
+        raise
+    if task in done:
+        gone.cancel()
+        return task.result()
+    if not gone.cancelled():
+        gone.exception()  # a reset is a departure like EOF; retrieved so asyncio does not report it
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    return None
 
 
 class BadRequest(Exception):
@@ -167,6 +198,51 @@ def normalize_at(value: str) -> str:
     return moment.astimezone(timezone.utc).isoformat(timespec="milliseconds")
 
 
+@dataclasses.dataclass(frozen=True)
+class HookEvent:
+    """One hook event, as `observe` carries it from the socket or the spool (contracts/hook-socket.md)."""
+
+    pid: int
+    proc_start: str
+    event: str
+    cwd: str
+    at: str
+    uid: str | None
+    conversation: str | None
+    cc_version: str | None
+    account: str | None
+    title: str | None
+    text: str | None
+    detail: dict[str, Any]
+
+
+def parse_event(request: dict[str, Any]) -> HookEvent:
+    return HookEvent(
+        pid=_field(request, "pid", int),
+        proc_start=_field(request, "proc_start", str),
+        event=_field(request, "event", str),
+        cwd=_field(request, "cwd", str),
+        at=normalize_at(_field(request, "at", str)),
+        uid=_field(request, "uid", str, required=False),
+        conversation=_field(request, "session_id", str, required=False),
+        cc_version=_field(request, "cc_version", str, required=False),
+        account=_field(request, "account", str, required=False),
+        title=_field(request, "title", str, required=False),
+        text=_field(request, "text", str, required=False),
+        detail=_field(request, "detail", dict, required=False) or {},
+    )
+
+
+async def redacted(redactor: Redactor, text: str | None, failed: str | None = NOT_RECORDED) -> str | None:
+    if not text:
+        return None
+    try:
+        return await redactor.redact(text)
+    except RedactionError as exc:
+        log.warning("text not recorded: %s", exc)
+        return failed
+
+
 # Notifications that leave a notice: the ones that stop the session until the author acts (FR-004).
 _WAITING_NOTICE = {
     "permission_prompt": "ждёт разрешения",
@@ -175,6 +251,8 @@ _WAITING_NOTICE = {
 }
 KNOWN_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "Notification", "SessionEnd")
 FAILED_TURN = "ход завершился сбоем"
+# Events after which a waiter started before them has nothing left to wake (contracts/hook-socket.md §wait).
+_CANCELLING = ("UserPromptSubmit", "SessionEnd")
 
 
 class Observer:
@@ -185,20 +263,14 @@ class Observer:
     connections of different sessions do not wait for each other.
     """
 
-    def __init__(self, store: Store, redactor: Redactor, *, cancel: Callable[[int], None] | None = None):
+    def __init__(self, store: Store, redactor: Redactor, *, cancel: Callable[[int, str], None] | None = None,
+                 idle: Callable[[int], None] | None = None):
         self.store = store
         self.redactor = redactor
-        # Ends the delivery waiter of a session when the author starts a turn or the conversation ends (T029).
+        # (session, at): a prompt or an end of the conversation at `at` ends the waiter started before it.
         self.cancel = cancel
-
-    async def _redacted(self, text: str | None, failed: str | None = NOT_RECORDED) -> str | None:
-        if not text:
-            return None
-        try:
-            return await self.redactor.redact(text)
-        except RedactionError as exc:
-            log.warning("text not recorded: %s", exc)
-            return failed
+        # (session): the session has just become idle, so its queue may go to its waiter.
+        self.idle = idle
 
     def _row(self, event: str, detail: dict[str, Any], cc_version: str | None) -> tuple[str | None, str | None]:
         """(kind, prefix) of the journal row the event leaves; kind None: no row."""
@@ -216,39 +288,198 @@ class Observer:
         return None, None
 
     async def __call__(self, request: dict[str, Any]) -> dict[str, Any]:
-        pid = _field(request, "pid", int)
-        proc_start = _field(request, "proc_start", str)
-        event = _field(request, "event", str)
-        cwd = _field(request, "cwd", str)
-        at = normalize_at(_field(request, "at", str))
-        uid = _field(request, "uid", str, required=False)
-        conversation = _field(request, "session_id", str, required=False)
-        cc_version = _field(request, "cc_version", str, required=False)
-        account = _field(request, "account", str, required=False)
-        title = _field(request, "title", str, required=False)
-        text = _field(request, "text", str, required=False)
-        detail = _field(request, "detail", dict, required=False) or {}
+        await self.record(parse_event(request))
+        return {"ok": True}
 
-        if uid is not None and await asyncio.to_thread(self.store.has_event, uid):
-            return {"ok": True}  # the spool copy of an event the socket already delivered
-        kind, prefix = self._row(event, detail, cc_version)
+    async def record(self, event: HookEvent, *, continued: Claim | None = None) -> None:
+        """`continued`: the batch this Stop's deliver claimed; the turn then goes on instead of ending, and the
+        result answers what was awaited before the claim (data-model.md, `sessions.awaiting_reply`)."""
+        if event.uid is not None and await asyncio.to_thread(self.store.has_event, event.uid):
+            return  # the spool copy of an event the socket already delivered
+        kind, prefix = self._row(event.event, event.detail, event.cc_version)
         # A title whose redaction failed is dropped rather than shown as the marker.
-        body, clean_title = await asyncio.gather(self._redacted(text if kind else None),
-                                                 self._redacted(title, failed=None))
+        body, clean_title = await asyncio.gather(redacted(self.redactor, event.text if kind else None),
+                                                 redacted(self.redactor, event.title, failed=None))
         if prefix is not None:
             body = f"{prefix}: {body}" if body else prefix
-        session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=pid, proc_start=proc_start,
-                                             cwd=cwd, at=at, title=clean_title, account=account)
-        source = detail.get("source") if event == "SessionStart" else None
-        reason = detail.get("reason") if event == "SessionEnd" else None
+        session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=event.pid,
+                                             proc_start=event.proc_start, cwd=event.cwd, at=event.at,
+                                             title=clean_title, account=event.account)
+        source = event.detail.get("source") if event.event == "SessionStart" else None
+        reason = event.detail.get("reason") if event.event == "SessionEnd" else None
+        if continued is not None:
+            def decide(current: str) -> str | None:
+                return sessions.next_state(current, sessions.DELIVERED)
+        else:
+            def decide(current: str) -> str | None:
+                return sessions.next_state(current, event.event, event.detail)
         observation = Observation(
-            session=session.id, at=at, uid=uid, conversation=conversation,
-            source=source if isinstance(source, str) else None, end_conversation=event == "SessionEnd", kind=kind,
-            text=body or "", title=clean_title, reset_awaiting=event == "UserPromptSubmit",
-            decide=lambda current: sessions.next_state(current, event, detail),
-            end_reason=reason if isinstance(reason, str) else None)
+            session=session.id, at=event.at, uid=event.uid, conversation=event.conversation,
+            source=source if isinstance(source, str) else None, end_conversation=event.event == "SessionEnd",
+            kind=kind, text=body or "", title=clean_title, reset_awaiting=event.event == "UserPromptSubmit",
+            take_reply=event.event == "Stop" and continued is None,
+            reply_to=continued.prior if continued is not None else None,
+            decide=decide, end_reason=reason if isinstance(reason, str) else None)
         observed = await asyncio.to_thread(self.store.observe, observation)
-        if (observed is not None and observed.current and self.cancel is not None
-                and event in ("UserPromptSubmit", "SessionEnd")):
-            self.cancel(session.id)
-        return {"ok": True}
+        if observed is None or not observed.current:
+            return
+        if self.cancel is not None and event.event in _CANCELLING:
+            self.cancel(session.id, event.at)
+        if self.idle is not None and observed.after == "idle" and observed.before != "idle":
+            self.idle(session.id)
+
+
+@dataclasses.dataclass(eq=False)
+class _Waiter:
+    at: str  # the hook's time of the event that started it
+    conversation: str | None
+    future: asyncio.Future
+
+    def answer(self, reply: dict[str, Any]) -> None:
+        if not self.future.done():  # cancelled: its client has left
+            self.future.set_result(reply)
+
+
+def _batch(claim: Claim) -> dict[str, Any]:
+    return {"messages": [{"id": message_id, "text": text} for message_id, text in claim.messages]}
+
+
+class Delivery:
+    """`deliver` and `wait` (tasks.md T029, contracts/hook-socket.md): Duet messages reach a session at the end of
+    its turn or wake it when idle, each at most once (FR-008).
+
+    Waiters live in memory, one per session (FR-024); the `waiters` table keeps their generation. One lock orders
+    a waiter's start, its cancel and a claim for it, so a batch claimed for a waiter goes to that waiter. Writes
+    that follow an answer (the Stop's result, the `from_duet` rows) run as tasks that `close()` waits for.
+    """
+
+    def __init__(self, store: Store, redactor: Redactor):
+        self.store = store
+        self.redactor = redactor
+        self.observer = Observer(store, redactor, cancel=self.cancel, idle=self.wake)
+        self._loop = asyncio.get_running_loop()
+        self._lock = asyncio.Lock()
+        self._waiters: dict[int, _Waiter] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    @property
+    def waiting(self) -> frozenset[int]:
+        """Sessions with a waiter."""
+        return frozenset(self._waiters)
+
+    async def deliver(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The synchronous part of Stop: the answer follows the claim, the result is written after it."""
+        continuing = request.get("stop_hook_active")
+        if not isinstance(continuing, bool):
+            raise BadRequest("field stop_hook_active")
+        event = parse_event(dict(request, event="Stop", text=request.get("result_text"), detail={}))
+        session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=event.pid,
+                                             proc_start=event.proc_start, cwd=event.cwd, at=event.at,
+                                             account=event.account)
+        # A continuation already runs on a batch; its queue waits for the waiter (research.md R4).
+        claim = Claim(utc_now()) if continuing else await asyncio.to_thread(sessions.claim, self.store, session.id,
+                                                                            by="stop")
+        self._spawn(self._after_stop(session.id, event, claim))
+        return _batch(claim)
+
+    async def _after_stop(self, session: int, event: HookEvent, claim: Claim) -> None:
+        texts = asyncio.ensure_future(self._redacted(claim)) if claim.messages else None
+        try:
+            await self.observer.record(event, continued=claim if claim.messages else None)
+        finally:
+            if texts is not None:
+                await self._journal(session, claim, event.conversation, await texts)
+
+    async def wait(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Held until the session's queue goes to it, a newer waiter replaces it, or a prompt or an end cancels it."""
+        pid = _field(request, "pid", int)
+        proc_start = _field(request, "proc_start", str)
+        cwd = _field(request, "cwd", str)
+        at = normalize_at(_field(request, "at", str))
+        conversation = _field(request, "session_id", str, required=False)
+        account = _field(request, "account", str, required=False)
+        session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=pid, proc_start=proc_start,
+                                             cwd=cwd, at=at, account=account)
+        if session.state in TERMINAL_STATES:
+            return {"cancel": True}
+        waiter = _Waiter(at, conversation, self._loop.create_future())
+        async with self._lock:
+            await asyncio.to_thread(self.store.start_waiter, session.id, at=utc_now())
+            previous = self._waiters.get(session.id)
+            self._waiters[session.id] = waiter
+        if previous is not None:
+            previous.answer({"superseded": True})
+        try:
+            # A task, not awaited here: if the client leaves mid-claim, the claimed batch is still journalled.
+            self._spawn(self._offer(session.id))
+            return await waiter.future
+        finally:
+            if self._waiters.get(session.id) is waiter:
+                del self._waiters[session.id]
+
+    async def _offer(self, session: int) -> None:
+        async with self._lock:
+            waiter = self._waiters.get(session)
+            if waiter is None or waiter.future.done():
+                return
+            claim = await asyncio.to_thread(sessions.claim, self.store, session, by="waiter")
+            if not claim.messages:
+                return
+            if self._waiters.get(session) is waiter:
+                del self._waiters[session]
+            waiter.answer(_batch(claim))
+        await self._journal(session, claim, waiter.conversation, await self._redacted(claim))
+
+    def cancel(self, session: int, at: str) -> None:
+        """Observer callback: a prompt or an end of the conversation at `at` (contracts/hook-socket.md §wait)."""
+        self._spawn(self._cancel(session, at))
+
+    async def _cancel(self, session: int, at: str) -> None:
+        async with self._lock:
+            waiter = self._waiters.get(session)
+            # A waiter started after the event belongs to the next turn: the SessionStart of /clear races the
+            # SessionEnd before it.
+            if waiter is None or waiter.at >= at:
+                return
+            del self._waiters[session]
+        waiter.answer({"cancel": True})
+
+    def wake(self, session: int) -> None:
+        """Offer the queue of `session` to its waiter; any thread may call it (`send` runs in a worker)."""
+        with contextlib.suppress(RuntimeError):  # the loop has closed: the mailbox is stopping
+            self._loop.call_soon_threadsafe(self._spawn_offer, session)
+
+    def _spawn_offer(self, session: int) -> None:
+        self._spawn(self._offer(session))
+
+    async def _redacted(self, claim: Claim) -> list[str]:
+        return list(await asyncio.gather(*(redacted(self.redactor, text) for _, text in claim.messages)))
+
+    async def _journal(self, session: int, claim: Claim, conversation: str | None, texts: list[str]) -> None:
+        await asyncio.to_thread(self.store.add_from_duet, session, at=claim.at, conversation=conversation,
+                                texts=texts)
+
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
+        task = self._loop.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._settled)
+
+    def _settled(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if task.cancelled():
+            return
+        error = task.exception()
+        if isinstance(error, StoreWriteError):
+            log.warning("delivery write failed after the answer: %s", error)  # status.write_error carries it too
+        elif error is not None:
+            log.error("delivery task failed", exc_info=error)
+
+    async def settle(self) -> None:
+        """Wait until the writes that follow answers are done, those they start included."""
+        await asyncio.sleep(0)  # a wake from a worker thread is still a scheduled callback
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+            await asyncio.sleep(0)
+
+    async def close(self) -> None:
+        await self.settle()

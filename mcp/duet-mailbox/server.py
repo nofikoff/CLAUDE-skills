@@ -28,7 +28,7 @@ from mcp.server import MCPServer  # noqa: E402
 from starlette.applications import Starlette  # noqa: E402
 
 from duet_mailbox import VERSION, config, http, redact, sessions, tools  # noqa: E402
-from duet_mailbox.intake import Intake, Observer  # noqa: E402
+from duet_mailbox.intake import Delivery, Intake  # noqa: E402
 from duet_mailbox.store import Store  # noqa: E402
 
 log = logging.getLogger("duet_mailbox.server")
@@ -87,6 +87,7 @@ class Mailbox:
         self.layout = layout
         self.settings = settings
         self.store: Store | None = None
+        self.delivery: Delivery | None = None  # needs the running loop: made in lifespan
         self.intake = Intake(layout.sock)
         if not settings.gitleaks or not os.access(settings.gitleaks, os.X_OK):
             log.warning("gitleaks not found (%s): event texts will not be recorded until it is installed and "
@@ -96,8 +97,12 @@ class Mailbox:
         self.scheduler.every(LIVENESS_SECONDS, self.check_liveness, name="liveness")
         self.scheduler.every(PURGE_SECONDS, self.purge, name="purge")
         self.mcp = MCPServer("duet-mailbox", version=VERSION)
-        self.tools = tools.Tools(lambda: self.store, spool=layout.spool)
+        self.tools = tools.Tools(lambda: self.store, spool=layout.spool, wake=self.wake)
         tools.register(self.mcp, self.tools)
+
+    def wake(self, session: int) -> None:
+        if self.delivery is not None:
+            self.delivery.wake(session)
 
     def check_liveness(self) -> None:
         lost = sessions.check_liveness(self.store)
@@ -115,7 +120,10 @@ class Mailbox:
         if self.store.replaced is not None:
             log.error("journal did not open and was set aside as %s", self.store.replaced.name)
         try:
-            self.intake.register("observe", Observer(self.store, self.redactor))
+            self.delivery = Delivery(self.store, self.redactor)
+            self.intake.register("observe", self.delivery.observer)
+            self.intake.register("deliver", self.delivery.deliver)
+            self.intake.register("wait", self.delivery.wait, held=True)
             await self.intake.start()
             try:
                 await self.scheduler.start()
@@ -126,6 +134,7 @@ class Mailbox:
                     await self.scheduler.close()
             finally:
                 await self.intake.close()
+                await self.delivery.close()  # results and batches already answered are still written
         finally:
             self.store.close()
             log.info("mailbox stopped")

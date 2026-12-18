@@ -61,6 +61,10 @@ class Observation:
     text: str = ""
     title: str | None = None
     reset_awaiting: bool = False
+    # The row answers the Duet message in sessions.awaiting_reply and clears it (a result that ends the turn).
+    take_reply: bool = False
+    # Set link instead: the Stop whose deliver claimed a new batch answers what was awaited before the claim.
+    reply_to: int | None = None
     decide: Callable[[str], str | None] | None = None
     end_reason: str | None = None
 
@@ -72,6 +76,26 @@ class Observed:
     after: str
     # False: the event is older than the session's state and changed neither it nor the reply link.
     current: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class Claim:
+    """Messages one claim marked delivered, in id order; empty when the queue was empty or the claim refused."""
+
+    at: str
+    messages: tuple[tuple[int, str], ...] = ()
+    # sessions.awaiting_reply the claim replaced: the reply link of the result that ends the current turn.
+    prior: int | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class Enqueued:
+    """Outcome of a send: `queued`, or the refusal code Duet sees (contracts/duet-tools.md)."""
+
+    outcome: str
+    session: int | None = None
+    state: str | None = None
+    message_id: int | None = None
 
 
 def _in(values: tuple[str, ...]) -> str:
@@ -372,6 +396,11 @@ class Store:
                 "ended_at = CASE WHEN ? THEN ? ELSE ended_at END, "
                 "end_reason = CASE WHEN ? = 'ended' THEN ? ELSE end_reason END WHERE id = ?",
                 (after, at, terminal, at, after, end_reason, session))
+            if terminal:
+                # In the transaction of the state change: send checks the state under the same lock, so a finished
+                # session never holds a queued message (FR-009).
+                conn.execute("UPDATE messages SET status = 'undelivered' WHERE session = ? AND status = 'queued'",
+                             (session,))
         if activity:
             conn.execute("UPDATE sessions SET last_activity = MAX(last_activity, ?) WHERE id = ?", (at, session))
         return before, after, current
@@ -403,9 +432,9 @@ class Store:
             if obs.kind is not None:
                 # The upsert form, not INSERT OR IGNORE: that would also swallow a CHECK or NOT NULL violation.
                 cur = conn.execute(
-                    "INSERT INTO events (uid, session, conversation, at, kind, text) VALUES (?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT (uid) DO NOTHING",
-                    (obs.uid, obs.session, obs.conversation, obs.at, obs.kind, clip_text(obs.text)))
+                    "INSERT INTO events (uid, session, conversation, at, kind, text, reply_to) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (uid) DO NOTHING",
+                    (obs.uid, obs.session, obs.conversation, obs.at, obs.kind, clip_text(obs.text), obs.reply_to))
                 if cur.rowcount == 0:
                     return None
                 event = cur.lastrowid
@@ -419,13 +448,87 @@ class Store:
             if obs.title is not None:
                 conn.execute("UPDATE sessions SET title = ? WHERE id = ? AND (? OR title IS NULL)",
                              (obs.title, obs.session, current))
-            if obs.reset_awaiting and current:
+            if obs.take_reply and current and event is not None:
+                conn.execute("UPDATE events SET reply_to = (SELECT awaiting_reply FROM sessions WHERE id = ?) "
+                             "WHERE id = ?", (obs.session, event))
+            if (obs.reset_awaiting or obs.take_reply) and current:
                 conn.execute("UPDATE sessions SET awaiting_reply = NULL WHERE id = ?", (obs.session,))
             return Observed(event, before, after, current)
 
     def has_event(self, uid: str) -> bool:
         with self._lock:
             return self._conn.execute("SELECT 1 FROM events WHERE uid = ?", (uid,)).fetchone() is not None
+
+    # --- delivery of Duet messages (contracts/hook-socket.md §Claim semantics) -------------------------------
+
+    def enqueue(self, *, name: str, text: str, at: str, since: str, limit: int) -> Enqueued:
+        """Queue `text` for the session `name` unless it is unknown, finished, or `limit` messages were created
+        after `since` across all sessions (FR-009, FR-030)."""
+        with self._writing() as conn:
+            row = conn.execute("SELECT id, state FROM sessions WHERE name = ?", (name,)).fetchone()
+            if row is None:
+                return Enqueued("session_not_found")
+            session, state = row
+            if state in TERMINAL_STATES:
+                return Enqueued("session_not_running", session, state)
+            if conn.execute("SELECT count(*) FROM messages WHERE created_at > ?", (since,)).fetchone()[0] >= limit:
+                return Enqueued("rate_limited", session, state)
+            cur = conn.execute("INSERT INTO messages (session, text, created_at) VALUES (?, ?, ?)",
+                               (session, text, at))
+            return Enqueued("queued", session, state, cur.lastrowid)
+
+    def claim(self, session: int, *, by: str, at: str, only_in: str | None = None,
+              decide: Callable[[str], str | None] | None = None) -> Claim:
+        """Mark the whole queue of `session` delivered in one UPDATE (FR-008, FR-024).
+
+        `only_in`: claim only while the session is in this state, checked in the same transaction. `decide`: the
+        state the claim moves the session to; a claim is the mailbox's own act, not a late hook event, so the
+        stale guard of `_transition` does not apply to it.
+        """
+        with self._writing() as conn:
+            row = conn.execute("SELECT state, state_since, awaiting_reply FROM sessions WHERE id = ?",
+                               (session,)).fetchone()
+            if row is None or row[0] in TERMINAL_STATES or (only_in is not None and row[0] != only_in):
+                return Claim(at)
+            state, since, prior = row
+            # RETURNING gives no order; the batch is handed over and journalled oldest first.
+            messages = tuple(sorted(conn.execute(
+                "UPDATE messages SET status = 'delivered', claimed_at = ?, claimed_by = ? "
+                "WHERE session = ? AND status = 'queued' RETURNING id, text", (at, by, session)).fetchall()))
+            if not messages:
+                return Claim(at)
+            after = (decide(state) or state) if decide is not None else state
+            conn.execute(
+                "UPDATE sessions SET awaiting_reply = ?, state = ?, "
+                "state_since = CASE WHEN state = ? THEN state_since ELSE max(state_since, ?) END, "
+                "last_activity = max(last_activity, ?) WHERE id = ?",
+                (messages[-1][0], after, after, at, at, session))
+            return Claim(at, messages, prior)
+
+    def start_waiter(self, session: int, *, at: str) -> int:
+        """Generation of the waiter now starting for `session`; each start supersedes the one before (FR-024)."""
+        with self._writing() as conn:
+            return conn.execute(
+                "INSERT INTO waiters (session, generation, started_at) VALUES (?, 1, ?) ON CONFLICT (session) "
+                "DO UPDATE SET generation = waiters.generation + 1, started_at = excluded.started_at "
+                "RETURNING generation", (session, at)).fetchone()[0]
+
+    def add_from_duet(self, session: int, *, at: str, conversation: str | None, texts: Iterable[str]) -> list[int]:
+        """Journal rows of a delivered batch, one per message, in the order given."""
+        with self._writing() as conn:
+            if conversation is not None:  # a waiter can be the first to name its conversation
+                conn.execute("INSERT INTO conversations (session_id, session, started_at) VALUES (?, ?, ?) "
+                             "ON CONFLICT (session_id) DO NOTHING", (conversation, session, at))
+            return [conn.execute("INSERT INTO events (session, conversation, at, kind, text) "
+                                 "VALUES (?, ?, ?, 'from_duet', ?)",
+                                 (session, conversation, at, clip_text(text))).lastrowid for text in texts]
+
+    def take_undelivered(self, *, session: int | None, at: str) -> list[tuple[int, int, str]]:
+        """(message id, session id, text) of undelivered messages not shown yet; marks them shown (FR-009)."""
+        with self._writing() as conn:
+            return sorted(conn.execute(
+                "UPDATE messages SET reported_at = ? WHERE status = 'undelivered' AND reported_at IS NULL "
+                "AND (? IS NULL OR session = ?) RETURNING id, session, text", (at, session, session)).fetchall())
 
     # --- reads for the tools, and their two writes -----------------------------------------------------------
 

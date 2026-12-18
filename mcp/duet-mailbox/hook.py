@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Claude Code hook of the Duet mailbox: `python3 -I hook.py observe|deliver|wait` (contracts/settings-hooks.md).
 
-It never fails the session (FR-012): every exception but SystemExit becomes a line of logs/hook.log and exit 0.
-A mailbox that is down or late costs at most the budgets of contracts/hook-socket.md, and the event goes to
-the spool instead (data-model.md §Spool). Python 3.9, stdlib only (ADR-012).
+It never fails the session (FR-012): every exception but SystemExit becomes a line of logs/hook.log and exit 0;
+the one other exit is 2 from `wait`, which is a delivery. A mailbox that is down or late costs at most the budgets
+of contracts/hook-socket.md, and the event goes to the spool instead (data-model.md §Spool). Python 3.9, stdlib
+only (ADR-012).
 """
 import json
 import os
+import select
 import socket
 import subprocess
 import sys
@@ -15,6 +17,7 @@ import traceback
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+OPS = ("observe", "deliver", "wait")
 CONNECT_BUDGET = 0.3
 REPLY_BUDGET = {"observe": 0.3, "deliver": 1.5}
 ANCESTOR_DEPTH = 64
@@ -23,10 +26,18 @@ LOG_LIMIT = 64 * 1024
 # Claude Code adds later still arrives with its known fields (FR-022).
 TEXT_FIELDS = ("prompt", "last_assistant_message", "message")
 DETAIL_FIELDS = ("source", "reason", "notification_type")
-LATER = ("deliver", "wait")  # T031; registered from the start, so they must already exit 0 quietly
 # Answers after which the event goes to the spool. The mailbox drops a repeated uid, so spooling an event it
-# may already hold costs nothing, while a lost one is gone.
+# may already hold costs nothing, while a lost one is gone. A waiter retries after them instead.
 SPOOL_ON = ("write_failed", "internal")
+# One origin frame for both paths into the session (FR-008, research.md R4).
+FRAME = "Сообщение автора через Duet:"
+WAIT_FIELDS = ("v", "pid", "proc_start", "session_id", "cwd", "at", "cc_version", "account")
+# Below the `timeout: 86400` of the registration, so the waiter leaves on its own (contracts/hook-socket.md §wait).
+WAIT_DEADLINE = 86000.0
+RECONNECT_SECONDS = 10.0
+LIVENESS_SECONDS = 30.0  # kqueue reports the end of the process at once; this poll only backs it up
+EXITED = "exited"
+EXPIRED = "expired"
 
 
 class HookError(Exception):
@@ -149,16 +160,24 @@ def observe_request(hook_input, environ, pid, start, version, protocol):
     return clipped(request, protocol)
 
 
+def encoded(request):
+    return (json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def parsed(received):
+    answer = json.loads(received.split(b"\n", 1)[0].decode("utf-8", "replace"))
+    return answer if isinstance(answer, dict) else None
+
+
 def exchange(sock_path, request, reply_budget):
     """The mailbox's answer, or None when it is down or misses the budget."""
-    line = (json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8")
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         conn.settimeout(CONNECT_BUDGET)
         conn.connect(str(sock_path))
         deadline = time.monotonic() + reply_budget
         conn.settimeout(reply_budget)
-        conn.sendall(line)
+        conn.sendall(encoded(request))
         received = b""
         while b"\n" not in received:
             remaining = deadline - time.monotonic()
@@ -169,8 +188,7 @@ def exchange(sock_path, request, reply_budget):
             if not chunk:
                 return None
             received += chunk
-        answer = json.loads(received.split(b"\n", 1)[0].decode("utf-8", "replace"))
-        return answer if isinstance(answer, dict) else None
+        return parsed(received)
     except (OSError, ValueError):  # socket.timeout is an OSError
         return None
     finally:
@@ -211,34 +229,175 @@ def spool(layout, request, protocol):
         os.close(fd)
 
 
-def run(op, environ, stdin):
+def framed(answer):
+    """The text a batch reaches the session with, or None when the answer carries no message."""
+    messages = answer.get("messages")
+    texts = [item["text"] for item in messages or () if isinstance(item, dict) and isinstance(item.get("text"), str)]
+    return FRAME + "\n" + "\n\n".join(texts) if texts else None
+
+
+def observe(layout, request, environ, protocol):
+    answer = exchange(layout.sock, request, REPLY_BUDGET["observe"])
+    if answer is None or answer.get("error") in SPOOL_ON:
+        spool(layout, request, protocol)
+    elif answer.get("error"):
+        note(environ, "observe", "mailbox answered %s" % answer["error"])
+    return 0
+
+
+def deliver(layout, request, hook_input, environ, protocol, stdout):
+    """Stop: hand the session its queue as a `block` reason; the mailbox also records the result from this call."""
+    asked = dict(request, op="deliver", result_text=request["text"],
+                 stop_hook_active=hook_input.get("stop_hook_active") is True)
+    del asked["text"]
+    answer = exchange(layout.sock, asked, REPLY_BUDGET["deliver"])
+    if answer is None or answer.get("error") in SPOOL_ON:
+        spool(layout, dict(request, event="Stop"), protocol)  # the spool knows one format: observe
+        return 0
+    if answer.get("error"):
+        note(environ, "deliver", "mailbox answered %s" % answer["error"])
+        return 0
+    reason = framed(answer)
+    if reason is not None:
+        stdout.write(encoded({"decision": "block", "reason": reason}))
+        stdout.flush()
+    return 0
+
+
+def wait_deadline(environ):
+    try:
+        return float(environ.get("DUET_HOOK_WAIT_DEADLINE", WAIT_DEADLINE))
+    except ValueError:
+        return WAIT_DEADLINE
+
+
+class Watch:
+    """One kqueue for the end of the session process and the mailbox connection, with a ps poll behind it."""
+
+    def __init__(self, pid, start, protocol):
+        self.pid, self.start, self.protocol = pid, start, protocol
+        self.kq = select.kqueue()
+        try:
+            self.kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                           select.KQ_NOTE_EXIT)], 0, 0)
+            self.ended = False
+        except ProcessLookupError:
+            self.ended = True
+
+    def close(self):
+        self.kq.close()
+
+    def alive(self):
+        try:
+            return self.protocol.same_start(self.protocol.proc_start(self.pid), self.start)
+        except self.protocol.ProcessCheckError:
+            return True  # ps itself failed: says nothing about the session
+
+    def pause(self, seconds, conn=None):
+        """Wait up to `seconds` for `conn` to become readable; False once the session process has ended."""
+        if conn is not None:
+            self.kq.control([select.kevent(conn.fileno(), select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0, 0)
+        try:
+            events = self.kq.control(None, 2, max(0.0, min(seconds, LIVENESS_SECONDS)))
+        finally:
+            if conn is not None:
+                self.kq.control([select.kevent(conn.fileno(), select.KQ_FILTER_READ, select.KQ_EV_DELETE)], 0, 0)
+        if any(event.filter == select.KQ_FILTER_PROC for event in events):
+            self.ended = True
+        elif not events and seconds > LIVENESS_SECONDS:
+            self.ended = not self.alive()
+        return not self.ended
+
+
+def hold(sock_path, request, watch, deadline):
+    """One `wait` connection: the answer, EXITED, EXPIRED, or None when the mailbox is down or hung up."""
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        conn.settimeout(CONNECT_BUDGET)
+        conn.connect(str(sock_path))
+        conn.sendall(encoded(request))
+        conn.setblocking(False)
+        received = b""
+        while b"\n" not in received:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return EXPIRED
+            if not watch.pause(remaining, conn):
+                return EXITED
+            try:
+                chunk = conn.recv(65536)
+            except BlockingIOError:
+                continue  # woken by the timeout of a liveness check
+            if not chunk:
+                return None
+            received += chunk
+        return parsed(received)
+    except (OSError, ValueError):
+        return None
+    finally:
+        conn.close()
+
+
+def wait(layout, request, pid, start, environ, protocol, stderr):
+    """`asyncRewake` waiter: exit 2 with the batch on stderr wakes an idle session (research.md R1)."""
+    asked = {key: request[key] for key in WAIT_FIELDS}
+    asked["op"] = "wait"
+    deadline = time.monotonic() + wait_deadline(environ)
+    watch = Watch(pid, start, protocol)
+    try:
+        while not watch.ended:
+            answer = hold(layout.sock, asked, watch, deadline)
+            if answer in (EXITED, EXPIRED):
+                return 0
+            if answer is None or answer.get("error") in SPOOL_ON:
+                # Down or restarting, the sleep of the Mac included: the waiter outlives it while the session does.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return 0
+                pause_until = time.monotonic() + min(RECONNECT_SECONDS, remaining)
+                while watch.pause(pause_until - time.monotonic()) and time.monotonic() < pause_until:
+                    pass
+                continue
+            reason = framed(answer)
+            if reason is not None:
+                stderr.write((reason + "\n").encode("utf-8"))
+                stderr.flush()
+                return 2
+            if not (answer.get("superseded") or answer.get("cancel")):
+                note(environ, "wait", "mailbox answered %s" % (answer.get("error") or "an unknown form"))
+            return 0
+        return 0
+    finally:
+        watch.close()
+
+
+def run(op, environ, stdin, stdout, stderr):
     sys.path.insert(0, HERE)  # `python3 -I` leaves the script's own directory off sys.path
     from duet_mailbox import PROTOCOL_VERSION, config, protocol
 
     layout = config.paths()
     if not layout.home.is_dir() or not layout.config.is_file():
         return 0  # no mailbox installed here (a public clone): nothing to do
-    if op not in ("observe",) + LATER:
+    if op not in OPS:
         raise HookError("unknown subcommand %r" % op)
     hook_input = json.loads(stdin.read().decode("utf-8", "replace") or "{}")
     if not isinstance(hook_input, dict):
         raise HookError("hook input is not a JSON object")
-    if not attended(environ, hook_input) or op in LATER:
+    if not attended(environ, hook_input):
         return 0
     pid, start = identity(environ, protocol)
     request = observe_request(hook_input, environ, pid, start, PROTOCOL_VERSION, protocol)
-    answer = exchange(layout.sock, request, REPLY_BUDGET["observe"])
-    if answer is None or answer.get("error") in SPOOL_ON:
-        spool(layout, request, protocol)
-    elif answer.get("error"):
-        note(environ, op, "mailbox answered %s" % answer["error"])
-    return 0
+    if op == "deliver":
+        return deliver(layout, request, hook_input, environ, protocol, stdout)
+    if op == "wait":
+        return wait(layout, request, pid, start, environ, protocol, stderr)
+    return observe(layout, request, environ, protocol)
 
 
-def main(argv, environ, stdin):
+def main(argv, environ, stdin, stdout, stderr):
     op = argv[1] if len(argv) > 1 else ""
     try:
-        return run(op, environ, stdin)
+        return run(op, environ, stdin, stdout, stderr)
     except SystemExit:
         raise
     except BaseException as exc:  # noqa: BLE001 — the session must not see the hook fail (FR-012)
@@ -247,4 +406,4 @@ def main(argv, environ, stdin):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv, os.environ, sys.stdin.buffer))
+    sys.exit(main(sys.argv, os.environ, sys.stdin.buffer, sys.stdout.buffer, sys.stderr.buffer))

@@ -1,8 +1,9 @@
 """Hook socket of the Duet mailbox (tasks.md T007, contracts/hook-socket.md): framing, versions, errors.
 
-`observe` (T012) runs against a real store and the real gitleaks; `deliver` and `wait` join with T024, T025.
+`observe` (T012), `deliver` (T024) and `wait` (T025) run against a real store and the real gitleaks.
 """
 import asyncio
+import contextlib
 import json
 import os
 import secrets
@@ -21,10 +22,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from duet_mailbox import PROTOCOL_VERSION  # noqa: E402
-from duet_mailbox.intake import Intake, IntakeError, Observer  # noqa: E402
+from duet_mailbox.intake import Delivery, Intake, IntakeError, Observer  # noqa: E402
 from duet_mailbox.protocol import utc_now  # noqa: E402
 from duet_mailbox.redact import NOT_RECORDED, Redactor  # noqa: E402
 from duet_mailbox.store import Store, StoreWriteError  # noqa: E402
+from duet_mailbox.tools import Tools  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
 GITLEAKS = shutil.which("gitleaks") or "/opt/homebrew/bin/gitleaks"
@@ -136,6 +138,27 @@ class FramingTest(IntakeCase):
         with self.assertRaises(ValueError):
             self.intake.register("observe", lambda request: None)
 
+    async def test_a_held_handler_is_cancelled_when_its_client_leaves(self):
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def held(request):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        self.intake.register("wait", held, held=True)
+        await self.intake.start()
+        reader, writer = await asyncio.open_unix_connection(str(self.sock))
+        writer.write(json.dumps({"op": "wait", "v": PROTOCOL_VERSION}).encode() + b"\n")
+        await writer.drain()
+        await asyncio.wait_for(started.wait(), 5)
+        writer.close()
+        await writer.wait_closed()
+        await asyncio.wait_for(cancelled.wait(), 5)
+
 
 class SocketFileTest(IntakeCase):
     async def test_socket_is_owner_only_under_a_loose_umask(self):
@@ -202,8 +225,12 @@ class ObserveCase(unittest.IsolatedAsyncioTestCase):
         self.redactor = Redactor(self.gitleaks, config=REPO / ".gitleaks.toml", secrets_top=top)
         self.cancelled = []
         self.intake = Intake(self.tmp / "hook.sock")
-        self.intake.register("observe", Observer(self.store, self.redactor, cancel=self.cancelled.append))
+        self.handlers()
         await self.intake.start()
+
+    def handlers(self):
+        self.intake.register("observe", Observer(self.store, self.redactor,
+                                                 cancel=lambda session, when: self.cancelled.append((session, when))))
 
     async def asyncTearDown(self):
         await self.intake.close()
@@ -360,7 +387,7 @@ class ObserveTest(ObserveCase):
         self.assertEqual(self.cancelled, [])
         await self.observe("UserPromptSubmit", when=at(3), text="ход")
         await self.observe("SessionEnd", when=at(4), detail={"reason": "clear"})
-        self.assertEqual(self.cancelled, [session, session])
+        self.assertEqual(self.cancelled, [(session, at(3)), (session, at(4))])
 
     async def test_title_is_kept_and_follows_renames(self):
         await self.observe("SessionStart", when=at(1), title=None)
@@ -445,6 +472,262 @@ class LoadTest(ObserveCase):
             rounds.append(max(elapsed for _, elapsed in results))
         self.assertLessEqual(min(rounds), 0.3, "slowest answer per round: " + ", ".join(f"{r:.3f}" for r in rounds))
         self.assertEqual(self.rows("SELECT count(DISTINCT session) FROM events"), [(37,)])
+
+
+class GatedRedactor:
+    """Holds every text until the test opens the gate: shows what is written before redaction ends."""
+
+    def __init__(self):
+        self.gate = asyncio.Event()
+
+    async def redact(self, text):
+        await self.gate.wait()
+        return text
+
+
+class DeliveryCase(ObserveCase):
+    """observe, deliver and wait wired as the mailbox wires them; `send` goes through the tools."""
+
+    def handlers(self):
+        self.delivery = Delivery(self.store, self.redactor)
+        self.tools = Tools(lambda: self.store, spool=self.tmp / "spool", wake=self.delivery.wake)
+        self.intake.register("observe", self.delivery.observer)
+        self.intake.register("deliver", self.delivery.deliver)
+        self.intake.register("wait", self.delivery.wait, held=True)
+
+    async def asyncTearDown(self):
+        await self.intake.close()
+        await self.delivery.close()
+
+    def common(self, op, *, pid=4242, when=None, session_id="conv-1"):
+        return {"op": op, "v": PROTOCOL_VERSION, "pid": pid, "proc_start": START, "session_id": session_id,
+                "cwd": "/Users/x/proj", "at": when or utc_now(), "cc_version": "2.1.352", "account": None}
+
+    async def deliver(self, result="ответ", *, active=False, when=None, uid="new", pid=4242, fields=None):
+        request = dict(self.common("deliver", pid=pid, when=when), event="Stop", title=None, detail={},
+                       uid=uuid.uuid4().hex if uid == "new" else uid, result_text=result, stop_hook_active=active)
+        request.update(fields or {})
+        reader, writer = await asyncio.open_unix_connection(str(self.tmp / "hook.sock"))
+        try:
+            writer.write(json.dumps(request, ensure_ascii=False).encode("utf-8") + b"\n")
+            await writer.drain()
+            return json.loads(await asyncio.wait_for(reader.readline(), 10))
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async def open_wait(self, *, pid=4242, when=None, session_id="conv-1"):
+        """A held `wait` connection; the returned task resolves to its one answer line."""
+        reader, writer = await asyncio.open_unix_connection(str(self.tmp / "hook.sock"))
+        writer.write(json.dumps(self.common("wait", pid=pid, when=when, session_id=session_id)).encode() + b"\n")
+        await writer.drain()
+
+        async def answer():
+            line = await reader.readline()
+            return json.loads(line) if line else None
+
+        async def close():
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+
+        self.addAsyncCleanup(close)
+        return asyncio.ensure_future(answer()), writer
+
+    async def until(self, predicate, what):
+        deadline = time.monotonic() + 5
+        while not predicate():
+            if time.monotonic() > deadline:
+                self.fail(f"not reached within 5 s: {what}")
+            await asyncio.sleep(0.01)
+
+    async def waiting(self, pid=4242):
+        await self.until(lambda: self.session(pid) and self.session(pid)[0] in self.delivery.waiting, "waiter")
+
+    def send(self, text, pid=4242):
+        return self.tools.send(self.session(pid)[1], text)
+
+    def messages(self):
+        return self.rows("SELECT id, status, claimed_by FROM messages ORDER BY id")
+
+    def journal(self):
+        return self.rows("SELECT kind, text, reply_to FROM events ORDER BY id")
+
+
+class DeliverTest(DeliveryCase):
+    async def working(self):
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("UserPromptSubmit", when=at(2), text="запрос автора")
+
+    async def test_the_queue_is_handed_over_once_and_journalled_after_the_result(self):
+        await self.working()
+        first = self.send("сначала это")["message_id"]
+        second = self.send("потом это")["message_id"]
+        answer = await self.deliver("ответ хода", when=at(3))
+        self.assertEqual(answer, {"messages": [{"id": first, "text": "сначала это"},
+                                               {"id": second, "text": "потом это"}]})
+        await self.delivery.settle()
+        self.assertEqual(self.journal(), [("prompt", "запрос автора", None), ("result", "ответ хода", None),
+                                          ("from_duet", "сначала это", None), ("from_duet", "потом это", None)])
+        self.assertEqual(self.messages(), [(first, "delivered", "stop"), (second, "delivered", "stop")])
+        _, _, state, _, _, awaiting = self.session()
+        self.assertEqual((state, awaiting), ("working", second))  # block: the turn goes on with the message
+
+    async def test_the_next_result_answers_the_last_message_of_the_batch(self):
+        await self.working()
+        self.send("первое")
+        second = self.send("второе")["message_id"]
+        await self.deliver("ответ хода", when=at(3))
+        self.assertEqual(await self.deliver("сделано", active=True, when=at(4)), {"messages": []})
+        await self.delivery.settle()
+        self.assertEqual(self.journal()[-1], ("result", "сделано", second))
+        self.assertEqual(self.session()[2::3], ("idle", None))
+
+    async def test_an_author_prompt_in_between_takes_the_link_away(self):
+        await self.working()
+        self.send("сообщение")
+        await self.deliver("ответ хода", when=at(3))
+        await self.delivery.settle()
+        await self.observe("UserPromptSubmit", when=at(4), text="другой запрос")
+        self.assertIsNone(self.session()[5])
+        await self.deliver("ответ на запрос автора", active=True, when=at(5))
+        await self.delivery.settle()
+        self.assertEqual(self.journal()[-1], ("result", "ответ на запрос автора", None))
+
+    async def test_a_continuation_gets_no_messages(self):
+        await self.working()
+        message = self.send("подождёт")["message_id"]
+        self.assertEqual(await self.deliver("ответ", active=True, when=at(3)), {"messages": []})
+        await self.delivery.settle()
+        self.assertEqual(self.messages(), [(message, "queued", None)])
+        self.assertEqual(self.session()[2], "idle")
+
+    async def test_the_answer_comes_before_the_result_is_written(self):
+        await self.working()
+        self.send("сообщение")
+        gated = GatedRedactor()
+        self.delivery.redactor = self.delivery.observer.redactor = gated
+        answer = await self.deliver("ответ хода", when=at(3))
+        self.assertEqual(len(answer["messages"]), 1)
+        self.assertEqual([kind for kind, _, _ in self.journal()], ["prompt"])  # result_text still in redaction
+        gated.gate.set()
+        await self.delivery.settle()
+        self.assertEqual([kind for kind, _, _ in self.journal()], ["prompt", "result", "from_duet"])
+
+    async def test_a_secret_is_delivered_as_written_and_journalled_cut(self):
+        await self.working()
+        token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+        self.send(f"ключ {token}")
+        answer = await self.deliver("ответ", when=at(3))
+        self.assertEqual(answer["messages"][0]["text"], f"ключ {token}")
+        await self.delivery.settle()
+        self.assertEqual(self.journal()[-1], ("from_duet", "ключ [секрет вырезан: github-pat]", None))
+
+    async def test_two_concurrent_delivers_hand_a_message_over_once(self):
+        await self.working()
+        message = self.send("одно")["message_id"]
+        answers = await asyncio.gather(self.deliver("a", when=at(3)), self.deliver("b", when=at(3)))
+        handed = [item["id"] for answer in answers for item in answer["messages"]]
+        self.assertEqual(handed, [message])
+        await self.delivery.settle()
+        self.assertEqual([kind for kind, _, _ in self.journal()].count("from_duet"), 1)
+
+    async def test_the_spool_copy_of_a_delivered_stop_adds_nothing(self):
+        await self.working()
+        uid = uuid.uuid4().hex
+        await self.deliver("ответ", when=at(3), uid=uid)
+        await self.delivery.settle()
+        await self.observe("Stop", when=at(3), text="ответ", uid=uid)
+        self.assertEqual([kind for kind, _, _ in self.journal()], ["prompt", "result"])
+
+    async def test_a_malformed_deliver_claims_nothing(self):
+        await self.working()
+        message = self.send("цело")["message_id"]
+        for broken in ({"stop_hook_active": "yes"}, {"pid": None}, {"result_text": 5}):
+            with self.subTest(broken=broken):
+                self.assertEqual(await self.deliver(fields=broken), {"error": "bad_request"})
+        self.assertEqual(self.messages(), [(message, "queued", None)])
+
+
+class WaitTest(DeliveryCase):
+    async def test_a_new_waiter_supersedes_the_previous_one(self):
+        await self.observe("SessionStart", when=at(1))
+        first, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        second, _ = await self.open_wait(when=at(3))
+        self.assertEqual(await asyncio.wait_for(first, 5), {"superseded": True})
+        await self.waiting()
+        self.assertFalse(second.done())
+        self.assertEqual(self.rows("SELECT generation FROM waiters"), [(2,)])
+
+    async def test_a_prompt_and_an_end_cancel_the_waiter(self):
+        await self.observe("SessionStart", when=at(1))
+        for minute, event, detail in ((3, "UserPromptSubmit", {}), (5, "SessionEnd", {"reason": "clear"})):
+            with self.subTest(event=event):
+                answer, _ = await self.open_wait(when=at(minute - 1))
+                await self.waiting()
+                await self.observe(event, when=at(minute), text="x", detail=detail)
+                self.assertEqual(await asyncio.wait_for(answer, 5), {"cancel": True})
+
+    async def test_a_waiter_started_after_the_event_is_not_cancelled_by_it(self):
+        await self.observe("SessionStart", when=at(1))
+        answer, _ = await self.open_wait(when=at(3))  # SessionStart of /clear, its SessionEnd arrives later
+        await self.waiting()
+        await self.observe("SessionEnd", when=at(2), detail={"reason": "clear"})
+        await asyncio.sleep(0.1)
+        self.assertFalse(answer.done())
+
+    async def test_a_send_to_an_idle_session_wakes_its_waiter(self):
+        await self.observe("SessionStart", when=at(1))
+        answer, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        message = self.send("проверь сборку")["message_id"]
+        self.assertEqual(await asyncio.wait_for(answer, 5), {"messages": [{"id": message,
+                                                                           "text": "проверь сборку"}]})
+        await self.delivery.settle()
+        self.assertEqual(self.messages(), [(message, "delivered", "waiter")])
+        self.assertEqual(self.session()[2::3], ("working", message))
+        self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None)])
+
+    async def test_a_working_session_is_woken_at_idle_with_the_whole_queue(self):
+        await self.observe("UserPromptSubmit", when=at(1), text="ход")
+        answer, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        first = self.send("первое")["message_id"]
+        second = self.send("второе")["message_id"]
+        await asyncio.sleep(0.1)
+        self.assertFalse(answer.done())
+        self.assertEqual(self.messages(), [(first, "queued", None), (second, "queued", None)])
+        await self.observe("Stop", when=at(3), text="ответ")
+        self.assertEqual(await asyncio.wait_for(answer, 5), {"messages": [{"id": first, "text": "первое"},
+                                                                          {"id": second, "text": "второе"}]})
+        self.assertEqual(self.messages(), [(first, "delivered", "waiter"), (second, "delivered", "waiter")])
+        self.assertEqual(self.session()[2::3], ("working", second))
+
+    async def test_a_waiter_of_an_idle_session_with_a_queue_answers_at_once(self):
+        await self.observe("UserPromptSubmit", when=at(1), text="ход")
+        message = self.send("ждало")["message_id"]
+        await self.observe("Stop", when=at(2), text="ответ")
+        await self.delivery.settle()
+        answer, _ = await self.open_wait(when=at(3))
+        self.assertEqual(await asyncio.wait_for(answer, 5), {"messages": [{"id": message, "text": "ждало"}]})
+
+    async def test_a_waiter_that_left_gets_nothing_claimed(self):
+        await self.observe("SessionStart", when=at(1))
+        _, writer = await self.open_wait(when=at(2))
+        await self.waiting()
+        writer.close()
+        await writer.wait_closed()
+        await self.until(lambda: self.session()[0] not in self.delivery.waiting, "waiter removed")
+        message = self.send("никому")["message_id"]
+        await self.delivery.settle()
+        self.assertEqual(self.messages(), [(message, "queued", None)])
+
+    async def test_a_finished_session_cancels_a_late_waiter(self):
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("SessionEnd", when=at(2), detail={"reason": "logout"})
+        answer, _ = await self.open_wait(when=at(3))
+        self.assertEqual(await asyncio.wait_for(answer, 5), {"cancel": True})
 
 
 if __name__ == "__main__":
