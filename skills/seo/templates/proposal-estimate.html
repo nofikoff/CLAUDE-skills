@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="author" content="Ruslan Novikov">
+<!-- Template: work list and timeline for a client proposal, paired with proposal-plan.html. Fill contract: README.md next to this file. -->
+<title>{{Проект}} работы и сроки</title>
+<style>
+/* Same identity as the SEO plan: granite neutrals, labradorite accent, highlighter yellow for the owner.
+   --bar-work/--bar-owner passed dataviz validate_palette.js in both modes (light on #ffffff, dark on #1a2023). */
+:root {
+  --bg: #f4f6f6;
+  --surface: #ffffff;
+  --ink: #1a2023;
+  --muted: #5a666b;
+  --rule: #d3dadc;
+  --accent: #2c5b60;
+  --accent-soft: #e3eeee;
+  --ask-soft: #fbeeb8;
+  --ask-line: #c99a1a;
+  --bar-work: #00879f;
+  --bar-owner: #b5850f;
+  --grid: #e7ecec;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121618; --surface: #1a2023; --ink: #e4e9ea; --muted: #9aa6ab; --rule: #2d363a;
+    --accent: #85b9bb; --accent-soft: #1f2d2f; --ask-soft: #3a3116; --ask-line: #b8902a;
+    --bar-work: #00a5ae; --bar-owner: #b8891a; --grid: #232b2e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121618; --surface: #1a2023; --ink: #e4e9ea; --muted: #9aa6ab; --rule: #2d363a;
+  --accent: #85b9bb; --accent-soft: #1f2d2f; --ask-soft: #3a3116; --ask-line: #b8902a;
+  --bar-work: #00a5ae; --bar-owner: #b8891a; --grid: #232b2e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 64px;
+}
+.wrap { max-width: 1000px; margin: 0 auto; display: grid; gap: 52px; }
+.prose { max-width: 70ch; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; line-height: 1.2; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(30px, 5vw, 42px); letter-spacing: -0.01em; }
+h2 { font-size: 26px; padding-bottom: 10px; border-bottom: 2px solid var(--ink); }
+p { margin: 0; }
+a { color: var(--accent); text-underline-offset: 2px; }
+code { font-family: var(--font-mono); font-size: 0.86em; background: var(--accent-soft); padding: 1px 5px; border-radius: 3px; }
+section { display: grid; gap: 18px; }
+.eyebrow { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.note { font-size: 14px; color: var(--muted); }
+header.doc { display: grid; gap: 14px; padding-bottom: 26px; border-bottom: 1px solid var(--rule); }
+.byline { display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--muted); font-size: 14px; }
+.byline b { color: var(--ink); font-weight: 600; }
+ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.stat { background: var(--surface); border: 1px solid var(--rule); padding: 16px 18px; display: grid; gap: 4px; align-content: start; }
+.stat .v { font-family: var(--font-display); font-size: 40px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.stat .v small { font-size: 18px; color: var(--muted); }
+.stat .k { font-size: 14px; color: var(--muted); }
+
+.tbl { overflow-x: auto; border: 1px solid var(--rule); background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--rule); }
+th { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; background: var(--bg); white-space: nowrap; }
+caption { caption-side: top; text-align: left; padding: 12px 12px 4px; font-family: var(--font-display); font-size: 18px; font-weight: 600; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+td.n { color: var(--accent); font-family: var(--font-display); white-space: nowrap; }
+td:has(> .scope) { min-width: 230px; }
+td .scope { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; }
+tr.stage td { background: var(--accent-soft); font-weight: 600; font-family: var(--font-display); font-size: 16px; }
+tr.stage td.num { font-family: var(--font-body); font-size: 14.5px; }
+tr.total td { font-weight: 700; border-top: 2px solid var(--ink); }
+tr.owner td { background: var(--ask-soft); }
+tr:last-child td { border-bottom: 0; }
+
+/* Gantt: columns are working days; the script sets the column count from DAYS. */
+.gantt-box { overflow-x: auto; border: 1px solid var(--rule); background: var(--surface); padding: 14px 14px 10px; }
+.gantt { min-width: 760px; display: grid; row-gap: 6px; font-size: 13.5px; }
+.gantt .lbl { grid-column: 1; padding-right: 12px; align-self: center; line-height: 1.3; }
+.gantt .lbl small { display: block; color: var(--muted); font-size: 12px; }
+.gantt .wk { font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border-left: 1px solid var(--rule); padding-left: 6px; }
+.gantt .day { font-size: 10.5px; color: var(--muted); text-align: center; border-bottom: 1px solid var(--rule); padding-bottom: 2px; }
+.gantt .track { grid-column: 2 / -1; background-image: linear-gradient(to right, transparent calc(100% - 1px), var(--grid) calc(100% - 1px)); }
+.gantt .bar { height: 22px; align-self: center; border-radius: 4px; margin: 0 1px; background: var(--bar-work); cursor: default; }
+.gantt .bar.owner { background: var(--bar-owner); }
+.gantt .bar:hover, .gantt .bar:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13.5px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-right: 7px; vertical-align: middle; background: var(--bar-work); }
+.legend span.owner::before { background: var(--bar-owner); }
+#tip { position: fixed; z-index: 5; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 13px; line-height: 1.4; padding: 6px 9px; border-radius: 4px; max-width: 260px; }
+
+.cond { background: var(--ask-soft); border-left: 4px solid var(--ask-line); padding: 16px 20px; display: grid; gap: 10px; }
+footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--rule); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="eyebrow">{{домен}} · к плану SEO-оптимизации</div>
+  <h1>{{Проект}}: перечень работ и сроки</h1>
+  <div class="byline">
+    <span>Автор: <b>Ruslan Novikov</b></span>
+    <span>Дата: <b>{{23 октября 2026}}</b></span>
+    <span>Номера задач — по плану SEO-оптимизации от {{ДД.ММ.ГГГГ}}</span>
+  </div>
+</header>
+
+<section>
+  <h2>Главное</h2>
+  <div class="stats">
+    <div class="stat"><div class="v">{{49,5}} <small>дня</small></div><div class="k">трудоёмкость разовых работ: веб-мастер {{N}} дня, SEO-специалист {{N}} дней</div></div>
+    <div class="stat"><div class="v">{{30}} <small>дней</small></div><div class="k">срок от старта до сдачи, рабочие дни ({{6}} недель): два исполнителя работают параллельно</div></div>
+    <div class="stat"><div class="v">2–3 <small>месяца</small></div><div class="k">после сдачи: внешняя оптимизация и контрольные замеры через 1, 2 и 3 месяца; {{3,5}} дня в месяц</div></div>
+  </div>
+  <p class="prose">Трудоёмкость — это сумма рабочих дней обоих исполнителей по 8 часов, на ней основана стоимость. Срок — это рабочие дни календаря. Он короче суммы, потому что веб-мастер и SEO-специалист работают одновременно. Это оценка при объёме, указанном у каждой работы. Работы сверх этого объёма оцениваются по единичным нормам в конце документа.</p>
+  <p class="prose">Google замечает правки не сразу: на переобход и пересчёт страниц уходит 2–3 недели. Поэтому до правок снимаются текущие позиции, а эффективность оценивается примерно через месяц после сдачи работ. Чтобы эффект стал измеримым, внешнюю оптимизацию в идеале стоит продолжать ещё 2–3 месяца и каждый месяц повторять замер. Как именно меряется результат — в <a href="#measure">разделе ниже</a>.</p>
+</section>
+
+<section>
+  <h2>Этапы и сроки</h2>
+  <!-- Stage totals must equal the subtotals of «Перечень работ»; «Дни графика» must match the Gantt rows. -->
+  <div class="tbl"><table>
+    <thead><tr><th>Этап</th><th class="num">Веб-мастер</th><th class="num">SEO</th><th class="num">Всего, дней</th><th class="num">Дни графика</th></tr></thead>
+    <tbody>
+      <tr><td>0. Доступы, учёт заявок, базовый замер</td><td class="num">1</td><td class="num">1</td><td class="num">2</td><td class="num">1–2</td></tr>
+      <tr><td>{{1. Этап}}</td><td class="num">{{N}}</td><td class="num">{{N}}</td><td class="num">{{N}}</td><td class="num">{{с–по}}</td></tr>
+      <tr><td>Сдача: проверка и замеры «после»</td><td class="num">1</td><td class="num">1</td><td class="num">2</td><td class="num">{{с–по}}</td></tr>
+      <tr class="total"><td>Итого разовые работы</td><td class="num">{{N}}</td><td class="num">{{N}}</td><td class="num">{{N}}</td><td class="num">{{DAYS}}</td></tr>
+      <tr><td>5. Внешняя оптимизация и замеры, 2–3 месяца</td><td class="num">0,5 / мес</td><td class="num">3 / мес</td><td class="num">3,5 / мес</td><td class="num">с {{DAYS+1}}-го дня</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="legend"><span>работы исполнителей</span><span class="owner">ответы и материалы владельца</span></div>
+  <div class="gantt-box">
+    <div class="gantt" id="gantt" role="img" aria-label="График работ по рабочим дням; те же данные — в таблице выше"></div>
+  </div>
+  <p class="note prose">Наведите на полосу, чтобы увидеть дни и исполнителей. График держится, если владелец отвечает в срок, указанный жёлтыми полосами (подробнее — в разделе «От чего зависит срок»).</p>
+</section>
+
+<section>
+  <h2>Перечень работ</h2>
+  <p class="prose note">Дни — трудоёмкость, рабочие дни исполнителя по 8 часов. Под названием работы указан объём, на который рассчитана оценка.</p>
+  <!-- One row per plan task; a task with separately scoped parts splits into 3.2а/б/в. Owner-only tasks: class="owner", no days. -->
+  <div class="tbl"><table>
+    <thead><tr><th>№</th><th>Работа и объём</th><th class="num">Веб-мастер</th><th class="num">SEO</th><th class="num">Всего</th></tr></thead>
+    <tbody>
+      <tr class="stage"><td colspan="2">Этап 0. Доступы, учёт заявок, базовый замер</td><td class="num">1</td><td class="num">1</td><td class="num">2</td></tr>
+      <tr><td class="n">0.1</td><td>Подключить Google Search Console<span class="scope">подтверждение домена через DNS, отправка sitemap, снимок отчётов «до»</span></td><td class="num">—</td><td class="num">0,5</td><td class="num">0,5</td></tr>
+      <tr><td class="n">0.2</td><td>Настроить учёт обращений в GA4<span class="scope">GA4, события: нажатие на телефон, отправка формы, переход в мессенджеры; тестовый звонок и заявка</span></td><td class="num">1</td><td class="num">—</td><td class="num">1</td></tr>
+      <tr class="owner"><td class="n">0.3</td><td>Выяснить судьбу профиля в Google Картах<span class="scope">делает владелец, вопрос №{{8}}</span></td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+      <tr><td class="n">0.4</td><td>Замерить текущие позиции<span class="scope">20–30 запросов в {{городе}}, телефон и ПК; обычная выдача и блок карты; таблица с датой</span></td><td class="num">—</td><td class="num">0,5</td><td class="num">0,5</td></tr>
+
+      <tr class="stage"><td colspan="2">{{Этап 1. Название}}</td><td class="num">{{N}}</td><td class="num">{{N}}</td><td class="num">{{N}}</td></tr>
+      <tr><td class="n">{{1.1}}</td><td>{{Работа}}<span class="scope">{{объём: сколько страниц, изображений, моделей}}</span></td><td class="num">{{N}}</td><td class="num">{{N}}</td><td class="num">{{N}}</td></tr>
+
+      <tr class="stage"><td colspan="2">Сдача</td><td class="num">1</td><td class="num">1</td><td class="num">2</td></tr>
+      <tr><td class="n">—</td><td>Проверка и замеры «после»<span class="scope">критерии «Готово» по всем задачам, повторные замеры скорости и разметки, отчёт против снимка «до»</span></td><td class="num">1</td><td class="num">1</td><td class="num">2</td></tr>
+
+      <tr class="total"><td colspan="2">Итого разовые работы</td><td class="num">{{N}}</td><td class="num">{{N}}</td><td class="num">{{N}}</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="measure">
+  <h2>Как измеряем результат</h2>
+  <p class="prose">Результат SEO — это рост позиций, показов и обращений против базового замера. Google замечает правки через 2–3 недели после того, как они сделаны, а позиции меняются ещё позже. Поэтому ранние правки станут видны в Search Console примерно к сдаче, последние — через 2–3 недели после неё. Первую оценку эффективности имеет смысл делать через месяц после сдачи, итоговую — через 3 месяца.</p>
+  <div class="tbl"><table>
+    <caption>Контрольные замеры</caption>
+    <thead><tr><th>Замер</th><th>Когда</th><th>Что можно сказать</th></tr></thead>
+    <tbody>
+      <tr><td>Базовый (0.1, 0.4)</td><td>Дни 1–2, до первых правок</td><td>Точка отсчёта: позиции по 20–30 запросам, показы и клики, обращения, отзывы, ссылки</td></tr>
+      <tr><td>Google заметил правки</td><td>Через 2–3 недели после каждой правки</td><td>В Search Console видны новые title и description, лишние страницы выпадают из индекса. О позициях говорить рано</td></tr>
+      <tr><td>Сдача работ</td><td>День {{DAYS}}</td><td>Выполнены критерии «Готово» по всем задачам; скорость и разметка против базового замера</td></tr>
+      <tr><td>Контроль 1 — первая оценка эффективности</td><td>Через 1 месяц после сдачи, около {{N}}-й недели от старта</td><td>Новые страницы в индексе, первые показы по группам ядра, обращения против базового замера</td></tr>
+      <tr><td>Контроль 2 — промежуточная оценка</td><td>Через 2 месяца после сдачи, около {{N}}-й недели</td><td>Динамика показов, кликов и позиций; звонки и маршруты из профиля в Картах; новые отзывы</td></tr>
+      <tr><td>Контроль 3 — итоговая оценка</td><td>Через 3 месяца после сдачи, около {{N}}-й недели</td><td>Позиции и обращения против базового замера, ссылочная сила; решение о дальнейшей работе</td></tr>
+    </tbody>
+  </table></div>
+  <div class="tbl"><table>
+    <caption>Что меряем на каждом замере</caption>
+    <thead><tr><th>Показатель</th><th>Источник</th></tr></thead>
+    <tbody>
+      <tr><td>Позиции по 20–30 запросам в {{городе}}, в обычной выдаче и в блоке карты</td><td>Снимок выдачи с привязкой к городу по списку из 0.4</td></tr>
+      <tr><td>Страницы в индексе</td><td>Search Console → «Индексирование страниц»</td></tr>
+      <tr><td>Показы и клики по группам запросов</td><td>Search Console → «Эффективность»</td></tr>
+      <tr><td>Обращения: звонки, формы, мессенджеры</td><td>Google Analytics 4, события из 0.2</td></tr>
+      <tr><td>Звонки и маршруты из Карт, число и оценка отзывов</td><td>Профиль компании в Google</td></tr>
+      <tr><td>Ссылочная сила и число сайтов-доноров</td><td>Ahrefs, раз в квартал; на {{ДД.ММ.ГГГГ}} — DR {{N}}, {{N}} сайтов</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>После сдачи: внешняя оптимизация и замеры</h2>
+  <p class="prose note">В идеале 2–3 месяца с {{DAYS+1}}-го рабочего дня. За это время правки успевают попасть в поиск, внешняя работа даёт отзывы и упоминания, а три контрольных замера показывают динамику, а не случайное колебание.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>№</th><th>Работа</th><th class="num">Веб-мастер</th><th class="num">SEO</th><th class="num">Всего</th></tr></thead>
+    <tbody>
+      <tr><td class="n">5</td><td>Контрольный замер и отчёт<span class="scope">позиции по списку из 0.4, Search Console, GA4, профиль в Картах; сравнение с базовым замером</span></td><td class="num">—</td><td class="num">1</td><td class="num">1</td></tr>
+      <tr><td class="n">4.1</td><td>Публикации в профиле Google<span class="scope">2 публикации с фото выполненных работ</span></td><td class="num">—</td><td class="num">0,5</td><td class="num">0,5</td></tr>
+      <tr><td class="n">4.5</td><td>Ссылки и упоминания за счёт работы<span class="scope">местные СМИ, партнёры, соцсети</span></td><td class="num">—</td><td class="num">1,5</td><td class="num">1,5</td></tr>
+      <tr><td class="n">—</td><td>Технический контроль<span class="scope">ошибки в Search Console, обновления плагинов, мелкие правки</span></td><td class="num">0,5</td><td class="num">—</td><td class="num">0,5</td></tr>
+      <tr class="total"><td colspan="2">В месяц</td><td class="num">0,5</td><td class="num">3</td><td class="num">3,5</td></tr>
+      <tr><td colspan="2">За 2 месяца</td><td class="num">1</td><td class="num">6</td><td class="num">7</td></tr>
+      <tr><td colspan="2">За 3 месяца</td><td class="num">1,5</td><td class="num">9</td><td class="num">10,5</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Работы сверх объёма</h2>
+  <p class="prose note">Нормы на единицу для работ, объём которых зависит от решений владельца.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Работа</th><th class="num">Дней за единицу</th><th>Когда понадобится</th></tr></thead>
+    <tbody>
+      <tr><td>{{Страница модели или услуги сверх N}}</td><td class="num">{{0,3}}</td><td>{{условие (задача)}}</td></tr>
+      <tr><td>Статья сверх {{N}}</td><td class="num">1,5</td><td>ядро покажет больше вопросов покупателей</td></tr>
+    </tbody>
+  </table></div>
+  <p class="prose note">Не входят в оценку: {{перечень}}.</p>
+</section>
+
+<section>
+  <h2>От чего зависит срок</h2>
+  <!-- Every owner deadline here must match a yellow Gantt row. -->
+  <div class="cond prose">
+    <ul class="plain">
+      <li><b>Ответы на вопросы {{8–12}} — до {{5}}-го рабочего дня.</b> {{Что от них зависит.}}</li>
+      <li><b>Решения {{1–7}} и материалы — до {{10}}-го рабочего дня.</b> {{Что без них не начнётся.}} Каждый день задержки сдвигает сдачу на тот же день.</li>
+      <li><b>Согласование текстов — в течение 2 рабочих дней после отправки.</b> Согласование идёт параллельно работе и в график уже заложено.</li>
+    </ul>
+  </div>
+  <p class="prose note">{{Допущения оценки: что исполнитель уже умеет, что владелец даёт готовым.}}</p>
+</section>
+
+<footer>Автор: Ruslan Novikov · {{23 октября 2026}} · {{Проект}}, перечень работ и сроки к плану SEO-оптимизации.</footer>
+
+</div>
+<div id="tip" hidden></div>
+<script>
+// Schedule in working days. rows: [label, sublabel, startDay, endDay, kind]; must match «Этапы и сроки».
+var DAYS = 30;
+var rows = [
+  ['Ответы на вопросы {{8–12}}', 'владелец', 1, 5, 'owner'],
+  ['Решения {{1–7}} и материалы', 'владелец', 1, 10, 'owner'],
+  ['Этап 0. Доступы и базовый замер', 'веб-мастер, SEO', 1, 2, 'work'],
+  ['{{Этап 1. Название}}', '{{исполнители}}', 2, 6, 'work'],
+  ['Сдача: проверка и замеры', 'веб-мастер, SEO', 26, 30, 'work']
+];
+var g = document.getElementById('gantt');
+g.style.gridTemplateColumns = '210px repeat(' + DAYS + ', minmax(0, 1fr))';
+var head = '<div class="lbl" style="grid-row:1"></div><div class="lbl" style="grid-row:2"></div>';
+for (var w = 0; w * 5 < DAYS; w++) {
+  head += '<div class="wk" style="grid-row:1;grid-column:' + (2 + w * 5) + ' / span ' + Math.min(5, DAYS - w * 5) + '">Неделя ' + (w + 1) + '</div>';
+}
+for (var d = 1; d <= DAYS; d++) head += '<div class="day" style="grid-row:2;grid-column:' + (d + 1) + '">' + d + '</div>';
+g.insertAdjacentHTML('beforeend', head);
+rows.forEach(function (r, i) {
+  var line = i + 3;
+  var text = r[0] + ': дни ' + r[2] + '–' + r[3] + ' (' + (r[3] - r[2] + 1) + ' раб. дн.), ' + r[1];
+  g.insertAdjacentHTML('beforeend',
+    '<div class="lbl" style="grid-row:' + line + '">' + r[0] + '<small>' + r[1] + '</small></div>' +
+    '<div class="track" style="grid-row:' + line + ';background-size:' + (500 / DAYS) + '% 100%"></div>' +
+    '<div class="bar' + (r[4] === 'owner' ? ' owner' : '') + '" tabindex="0" aria-label="' + text + '" data-tip="' + text + '" style="grid-row:' + line + ';grid-column:' + (r[2] + 1) + ' / ' + (r[3] + 2) + '"></div>');
+});
+var tip = document.getElementById('tip');
+function show(e) {
+  var b = e.target.closest('.bar'); if (!b) return;
+  tip.textContent = b.dataset.tip; tip.hidden = false;
+  var r = b.getBoundingClientRect();
+  var x = e.type === 'mousemove' ? e.clientX + 12 : r.left;
+  var y = e.type === 'mousemove' ? e.clientY + 14 : r.bottom + 6;
+  tip.style.left = Math.min(x, window.innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = y + 'px';
+}
+g.addEventListener('mousemove', show);
+g.addEventListener('focusin', show);
+g.addEventListener('mouseleave', function () { tip.hidden = true; });
+g.addEventListener('focusout', function () { tip.hidden = true; });
+</script>
+</body>
+</html>

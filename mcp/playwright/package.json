@@ -1,0 +1,8 @@
+{
+  "name": "playwright-mcp-shared",
+  "private": true,
+  "description": "One shared Playwright MCP server for every Claude Code session; see README.md",
+  "dependencies": {
+    "@playwright/mcp": "0.0.84"
+  }
+}

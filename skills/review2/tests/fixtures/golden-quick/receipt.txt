@@ -1,0 +1,4 @@
+Отчёт: docs/_local/scratch/<date>-review2-demo.md (в .gitignore)
+Coverage: tier 6–20, 8 файлов; tooling не запускался (lint/type-check/tests — на авторе)
+Critical 0 · High 0 · Medium 1 · Low 0
+Одного прохода мало для этого diff — рекомендую /review2-full deep branch. Причина: тест.

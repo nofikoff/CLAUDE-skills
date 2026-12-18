@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="author" content="Ruslan Novikov">
+<title>Приложение: экраны потока</title>
+<script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+/* Template of /mobile-app screens: report chrome and phone frames share one token set; the mode replaces :root values with the project's visual system. */
+:root{
+  /* Neutral placeholders: replace from the project's visual system (accent, neutrals, fonts), both themes. */
+  --bg:hsl(220 14% 98%);--surface:hsl(220 12% 94%);--elev:#fff;--muted:hsl(220 12% 96%);
+  --fg:hsl(222 20% 10%);--fg2:hsl(220 10% 32%);--fg3:hsl(220 8% 42%);--border:hsl(222 30% 12% / .12);
+  --acc:hsl(221 70% 42%);--on-acc:#fff;--acc-strong:hsl(221 85% 60%);
+  --ok:hsl(142 60% 30%);--warn:hsl(35 90% 34%);--bad:hsl(0 72% 46%);--on-bad:#fff;
+  --frame:hsl(220 8% 22%);
+  --f-head:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --f-body:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --f-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:hsl(222 14% 7%);--surface:hsl(222 12% 10%);--elev:hsl(222 12% 13%);--muted:hsl(222 10% 16%);
+  --fg:hsl(220 20% 94%);--fg2:hsl(220 10% 72%);--fg3:hsl(220 8% 60%);--border:hsl(220 60% 95% / .1);
+  --acc:hsl(221 85% 66%);--on-acc:hsl(222 14% 7%);--acc-strong:hsl(221 85% 66%);
+  --ok:hsl(142 55% 55%);--warn:hsl(38 90% 60%);--bad:hsl(0 85% 66%);--on-bad:hsl(222 14% 7%);
+  --frame:hsl(220 6% 32%);color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:hsl(222 14% 7%);--surface:hsl(222 12% 10%);--elev:hsl(222 12% 13%);--muted:hsl(222 10% 16%);
+  --fg:hsl(220 20% 94%);--fg2:hsl(220 10% 72%);--fg3:hsl(220 8% 60%);--border:hsl(220 60% 95% / .1);
+  --acc:hsl(221 85% 66%);--on-acc:hsl(222 14% 7%);--acc-strong:hsl(221 85% 66%);
+  --ok:hsl(142 55% 55%);--warn:hsl(38 90% 60%);--bad:hsl(0 85% 66%);--on-bad:hsl(222 14% 7%);
+  --frame:hsl(220 6% 32%);color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--f-body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 64px}
+.wrap{max-width:1320px;margin:0 auto}
+header.top{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;padding-block:28px 12px;border-bottom:1px solid var(--border)}
+h1{font:800 clamp(1.6rem,3vw,2.2rem)/1.15 var(--f-head);margin:0 0 6px;text-wrap:balance}
+.byline{color:var(--fg2);font-size:.9rem}
+.byline b{color:var(--fg);font-weight:600}
+.btn-theme{width:40px;height:40px;flex:none;border-radius:10px;border:1px solid var(--border);background:var(--elev);color:var(--fg);font-size:18px;cursor:pointer}
+.btn-theme:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.lead{max-width:72ch;color:var(--fg2);margin:16px 0 0}
+.lead strong{color:var(--fg)}
+section.flow{margin-top:40px}
+section.flow>h2{font:700 1.3rem/1.2 var(--f-head);margin:0 0 4px}
+section.flow>p{margin:0 0 18px;color:var(--fg2);max-width:80ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:28px 24px}
+figure{margin:0;display:flex;flex-direction:column;gap:10px;align-items:center;min-width:0}
+figcaption{width:100%;max-width:316px;font-size:.84rem;color:var(--fg2)}
+figcaption .id{font:600 .78rem var(--f-mono);color:var(--acc);margin-right:6px}
+figcaption h3{display:inline;font:700 .95rem var(--f-head);color:var(--fg)}
+figcaption ul{margin:6px 0 0;padding-left:18px}
+figcaption li{margin:2px 0}
+figcaption code{font:.78rem var(--f-mono);background:var(--surface);padding:0 4px;border-radius:4px;color:var(--fg)}
+.src{font:600 .7rem var(--f-mono);color:var(--fg3);white-space:nowrap}
+.sample{font:600 .7rem var(--f-body);color:var(--warn);text-transform:uppercase;letter-spacing:.05em}
+
+/* ---------- phone: frame, status bar, gesture bar ---------- */
+.phone{width:300px;max-width:100%;height:640px;border-radius:38px;border:9px solid var(--frame);background:var(--bg);color:var(--fg);
+  display:flex;flex-direction:column;overflow:hidden;position:relative;font:13px/1.4 var(--f-body);box-shadow:0 1px 0 var(--border)}
+.sb{height:26px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font:600 11px var(--f-body);color:var(--fg2)}
+.sb .dots{display:flex;gap:4px}.sb .dots i{width:12px;height:8px;border-radius:2px;background:var(--fg3);display:block}
+.scr{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.pad{padding:0 14px}
+.gest{height:18px;flex:none;display:flex;justify-content:center;align-items:center}
+.gest i{width:90px;height:4px;border-radius:4px;background:var(--fg3);opacity:.6}
+
+/* ---------- bottom navigation: 3-5 destinations, label on every item ---------- */
+.tabs{flex:none;height:62px;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border-top:1px solid var(--border);background:var(--surface)}
+.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10.5px;color:var(--fg2);position:relative}
+.tab .pill{width:52px;height:28px;border-radius:14px;display:flex;align-items:center;justify-content:center}
+.tab.on{color:var(--fg);font-weight:600}
+.tab.on .pill{background:color-mix(in srgb,var(--acc) 20%,transparent);color:var(--acc)}
+.tab .badge{position:absolute;top:6px;left:calc(50% + 6px);min-width:17px;height:17px;border-radius:9px;background:var(--acc);color:var(--on-acc);font:700 10px/17px var(--f-body);text-align:center;padding:0 4px}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.s{width:16px;height:16px}
+
+/* ---------- app bar, search, cards, list rows ---------- */
+.appbar{display:flex;align-items:center;gap:10px;padding:8px 14px 10px;flex:none}
+.appbar h4{margin:0;font:700 17px var(--f-head);flex:1}
+.search{display:flex;align-items:center;gap:8px;background:var(--muted);border:1px solid var(--border);border-radius:24px;height:44px;padding:0 14px;color:var(--fg3);font-size:12.5px}
+.h5{font:700 14px var(--f-head);margin:14px 0 8px}
+.card{background:var(--elev);border:1px solid var(--border);border-radius:16px;padding:12px}
+.thumb{aspect-ratio:16/9;border-radius:10px;background:linear-gradient(135deg,var(--surface),var(--muted));border:1px solid var(--border)}
+.list{display:flex;flex-direction:column}
+.li{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--border)}
+.li:last-child{border-bottom:0}
+.li .grow{flex:1;min-width:0}
+.li .grow>div:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t1{font:700 14px var(--f-head)}
+.mut{color:var(--fg2)}
+.mut3{color:var(--fg3);font-size:11.5px}
+.mono{font-family:var(--f-mono)}
+.big{font:800 22px/1.2 var(--f-head);margin:0}
+.ib{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border);background:var(--elev);color:var(--fg);flex:none}
+.ib.acc{background:color-mix(in srgb,var(--acc) 16%,transparent);border-color:transparent;color:var(--acc)}
+.tag{display:inline-flex;align-items:center;gap:4px;font:600 10.5px var(--f-body);padding:2px 7px;border-radius:6px;background:var(--muted);color:var(--fg2)}
+
+/* ---------- buttons: primary, secondary, ghost, destructive ---------- */
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:12px;font:700 14px var(--f-body);border:0;width:100%}
+.btn.p{background:var(--acc);color:var(--on-acc)}
+.btn.s{background:var(--muted);color:var(--fg);border:1px solid var(--border)}
+.btn.g{background:transparent;color:var(--fg2)}
+.btn.d{background:var(--bad);color:var(--on-bad)}
+
+/* ---------- media on top, sheet below it: the sheet lives inside .below and never covers the media ---------- */
+.media{aspect-ratio:16/9;background:#000;flex:none;display:flex;align-items:center;justify-content:center;color:#bbb;font:600 10px var(--f-mono);text-align:center}
+.below{position:relative;flex:1;min-height:0}
+.scrim{position:absolute;inset:0;background:hsl(0 0% 0% / .5)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--elev);border-radius:20px 20px 0 0;padding:8px 16px 14px;display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--border)}
+.sheet .grab{width:36px;height:4px;border-radius:4px;background:var(--fg3);opacity:.5;margin:0 auto 2px}
+
+/* ---------- feedback: snackbar with undo, offline banner, empty state ---------- */
+.snack{position:absolute;left:12px;right:12px;bottom:10px;background:var(--fg);color:var(--bg);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;font-size:12.5px}
+.snack b{color:var(--acc-strong)}
+.banner{display:flex;gap:8px;align-items:center;font-size:12px;padding:8px 12px;border-radius:10px;background:var(--muted);color:var(--fg2)}
+.banner.warn{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--fg)}
+.center{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:10px;padding:0 24px}
+
+/* ---------- subscription plan, launch ---------- */
+.plan{border:2px solid var(--border);border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px}
+.plan.on{border-color:var(--acc)}
+.radio{width:20px;height:20px;border-radius:50%;border:2px solid var(--fg3);flex:none}
+.radio.on{border-color:var(--acc);box-shadow:inset 0 0 0 4px var(--bg),inset 0 0 0 10px var(--acc)}
+.splash{flex:1;display:flex;align-items:center;justify-content:center;background:var(--bg)}
+.logo{width:96px;height:96px;border-radius:24px;background:var(--acc);display:flex;align-items:center;justify-content:center;font:800 40px var(--f-head);color:var(--on-acc)}
+@media (max-width:420px){header.top{flex-direction:column-reverse}}
+@media print{.btn-theme{display:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-off" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 5-2.8M22 8.5A15 15 0 0 0 11 5M5.5 12a10 10 0 0 1 4-2M18.5 12a10 10 0 0 0-2.3-1.6M9 15.5a4.5 4.5 0 0 1 6 0"/><circle cx="12" cy="19" r="1"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7 12 3l9 4v10l-9 4-9-4z"/><path d="m3 7 9 4 9-4M12 11v10"/></symbol>
+</svg>
+
+<div class="wrap">
+<header class="top">
+  <div>
+    <h1>Название приложения: экраны потока</h1>
+    <div class="byline">Автор: <b>Ruslan Novikov</b> · YYYY-MM-DD · черновик экранов, не согласован</div>
+  </div>
+  <button class="btn-theme" id="themeBtn" type="button" aria-label="Переключить тему" title="Переключить тему">☾</button>
+</header>
+
+<p class="lead"><strong>Вывод страницы в две-три строки.</strong> Что показывает поток, какие решения он предлагает и на какие пункты канона опирается. Шаблон держит компоненты; содержимое ниже — пример и заменяется содержимым проекта.</p>
+
+<section class="flow" id="components">
+<h2>A. Компоненты шаблона</h2>
+<p>Каждый экран — пример компонента. В черновик проекта попадают компоненты, а не примеры.</p>
+<div class="grid">
+
+<figure>
+<div class="phone"><div class="sb"><span>9:41</span><span class="dots"><i></i><i></i></span></div>
+  <div class="splash"><div class="logo">A</div></div>
+<div class="gest"><i></i></div></div>
+<figcaption><span class="id">A1</span><h3>Системный splash</h3> <span class="sample">пример</span><ul>
+<li>Иконка на одном цвете фона, без текста и branding image. <span class="src">launch.2 · launch.3</span></li>
+<li>Снимается на первом стабильном кадре. <span class="src">launch.4</span></li></ul></figcaption>
+</figure>
+
+<figure>
+<div class="phone"><div class="sb"><span>9:42</span><span class="dots"><i></i><i></i></span></div>
+<div class="scr">
+  <div class="appbar"><h4>Главная</h4><span class="ib" aria-label="Поиск"><svg class="i"><use href="#i-search"/></svg></span></div>
+  <div class="pad">
+    <div class="search"><svg class="i s"><use href="#i-search"/></svg>Поиск</div>
+    <div class="h5">Раздел</div>
+    <div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="thumb"></div><div class="t1">Карточка: заголовок</div><div class="mut3">подпись карточки</div></div>
+    <div class="list" style="margin-top:8px">
+      <div class="li"><div class="grow"><div class="t1">Строка списка</div><div class="mut3">вторая строка</div></div><svg class="i s"><use href="#i-chev"/></svg></div>
+      <div class="li"><div class="grow"><div class="t1">Строка списка</div><div class="mut3">вторая строка</div></div><span class="tag">метка</span></div>
+    </div>
+  </div>
+</div>
+<div class="tabs"><div class="tab on"><span class="pill"><svg class="i"><use href="#i-home"/></svg></span>Главная</div><div class="tab"><span class="pill"><svg class="i"><use href="#i-list"/></svg></span>Список<span class="badge">3</span></div><div class="tab"><span class="pill"><svg class="i"><use href="#i-star"/></svg></span>Избранное</div><div class="tab"><span class="pill"><svg class="i"><use href="#i-user"/></svg></span>Профиль</div></div>
+<div class="gest"><i></i></div></div>
+<figcaption><span class="id">A2</span><h3>Нижняя навигация, app bar, поиск, карточка, список</h3> <span class="sample">пример</span><ul>
+<li>3–5 вкладок, у каждой подпись в одно-два слова; badge — только для критичного. <span class="src">navigation.1 · navigation.2 · navigation.8</span></li>
+<li>Иконка-кнопка и строка списка — цель касания не меньше 44 px. <span class="src">layout.1</span></li></ul></figcaption>
+</figure>
+
+<figure>
+<div class="phone"><div class="sb"><span>9:44</span><span class="dots"><i></i><i></i></span></div>
+<div class="scr">
+  <div class="media">медиа сверху<br>остаётся открытым</div>
+  <div class="below">
+    <div class="scrim"></div>
+    <div class="sheet"><div class="grab"></div>
+      <div class="t1" style="font-size:18px">Bottom sheet</div>
+      <div class="mut" style="font-size:12.5px">Sheet поднимается внутри области под медиа и не перекрывает его. Закрывается свайпом вниз и кнопкой.</div>
+      <div style="display:flex;gap:8px;margin-top:auto"><button class="btn p">Основное</button><button class="btn s" style="width:auto;padding:0 18px">Второе</button></div>
+      <button class="btn g">Закрыть</button>
+    </div>
+  </div>
+</div>
+<div class="gest"><i></i></div></div>
+<figcaption><span class="id">A3</span><h3>Bottom sheet со scrim</h3> <span class="sample">пример</span><ul>
+<li>Один sheet за раз, закрытие свайпом и видимой кнопкой. <span class="src">navigation.12 · navigation.11</span></li>
+<li>Кнопки трёх уровней: основная, вторая, тихая; основная — одна на экран.</li></ul></figcaption>
+</figure>
+
+<figure>
+<div class="phone"><div class="sb"><span>9:46</span><span class="dots"><i></i><i></i></span></div>
+<div class="scr">
+  <div class="appbar"><h4>Список</h4></div>
+  <div class="pad" style="display:flex;flex-direction:column;gap:10px">
+    <div class="banner warn"><svg class="i s"><use href="#i-off"/></svg>Нет сети. Загруженное доступно, изменения отправятся позже.</div>
+    <div class="list">
+      <div class="li"><div class="grow"><div class="t1">Элемент</div><div class="mut3">сохранён на устройстве</div></div></div>
+      <div class="li"><div class="grow"><div class="t1">Элемент</div><div class="mut3">сохранён на устройстве</div></div></div>
+    </div>
+  </div>
+  <div class="snack"><span>Элемент удалён</span><b>Отменить</b></div>
+</div>
+<div class="gest"><i></i></div></div>
+<figcaption><span class="id">A4</span><h3>Баннер офлайн и snackbar</h3> <span class="sample">пример</span><ul>
+<li>Без сети баннер называет, что недоступно, а загруженное работает. <span class="src">states.6</span></li>
+<li>Snackbar «Отменить» дублирует действие и не несёт информации, которую нельзя потерять. <span class="src">accessibility.7</span></li></ul></figcaption>
+</figure>
+
+<figure>
+<div class="phone"><div class="sb"><span>9:47</span><span class="dots"><i></i><i></i></span></div>
+<div class="scr"><div class="pad" style="padding-top:8px;display:flex;flex-direction:column;gap:9px">
+  <div class="appbar" style="padding:0"><span style="flex:1"></span><span class="ib" aria-label="Закрыть"><svg class="i"><use href="#i-close"/></svg></span></div>
+  <div class="big" style="font-size:20px">Что даёт подписка</div>
+  <div class="list" style="font-size:12.5px">
+    <div class="li" style="min-height:0;padding:4px 0;border:0"><svg class="i s" style="color:var(--acc)"><use href="#i-check"/></svg>Возможность 1</div>
+    <div class="li" style="min-height:0;padding:4px 0;border:0"><svg class="i s" style="color:var(--acc)"><use href="#i-check"/></svg>Возможность 2</div>
+  </div>
+  <div class="plan on"><div class="radio on"></div><div style="flex:1"><b>Год</b><div class="mut3">N дней бесплатно</div></div><b class="mono">$XX.XX / год</b></div>
+  <div class="plan"><div class="radio"></div><div style="flex:1"><b>Месяц</b><div class="mut3">продлевается каждый месяц</div></div><b class="mono">$X.XX / мес</b></div>
+  <div class="mut3">Бесплатно до ДД месяца, затем $XX.XX в год. Отменить — в настройках подписок магазина до этой даты.</div>
+  <button class="btn p">Попробовать бесплатно</button>
+  <div class="mut3" style="text-align:center">Восстановить покупки · Условия · Политика</div>
+</div></div>
+<div class="gest"><i></i></div></div>
+<figcaption><span class="id">A5</span><h3>План подписки</h3> <span class="sample">пример</span><ul>
+<li>Годовая цена — главная, без пересчёта в месяц; месячный план говорит о продлении. <span class="src">paywall.2 · paywall.3</span></li>
+<li>Конец trial, цена после и путь отмены — до кнопки; «Восстановить покупки» и ссылки на условия — на экране. <span class="src">paywall.4 · paywall.5</span></li></ul></figcaption>
+</figure>
+
+<figure>
+<div class="phone"><div class="sb"><span>9:48</span><span class="dots"><i></i><i></i></span></div>
+<div class="scr">
+  <div class="appbar"><h4>Раздел</h4></div>
+  <div class="center">
+    <svg class="i" style="width:44px;height:44px;color:var(--fg3)"><use href="#i-box"/></svg>
+    <b style="font:700 17px var(--f-head)">Здесь появится содержимое</b>
+    <div class="mut" style="font-size:12.5px">Одна фраза о том, что здесь будет и как это получить.</div>
+    <button class="btn p" style="width:auto;padding:0 20px">Действие</button>
+  </div>
+</div>
+<div class="gest"><i></i></div></div>
+<figcaption><span class="id">A6</span><h3>Пустое состояние</h3> <span class="sample">пример</span><ul>
+<li>Говорит, что здесь появится, и ведёт к действию. <span class="src">states.3</span></li></ul></figcaption>
+</figure>
+
+<figure>
+<div class="phone"><div class="sb"><span>9:49</span><span class="dots"><i></i><i></i></span></div>
+<div class="scr">
+  <div class="center">
+    <div class="ib acc" style="width:64px;height:64px;border-radius:20px"><svg class="i" style="width:30px;height:30px"><use href="#i-bell"/></svg></div>
+    <p class="big">Зачем нужно разрешение</p>
+    <div class="mut" style="font-size:12.5px">Конкретная польза для человека и как часто приложение будет писать.</div>
+  </div>
+  <div class="pad" style="padding-bottom:12px;display:flex;flex-direction:column;gap:6px"><button class="btn p">Разрешить</button><button class="btn g">Не сейчас</button></div>
+</div>
+<div class="gest"><i></i></div></div>
+<figcaption><span class="id">A7</span><h3>Праймер разрешения</h3> <span class="sample">пример</span><ul>
+<li>Показывается по действию пользователя и до системного запроса. <span class="src">permissions.2 · permissions.1</span></li>
+<li>«Не сейчас» не блокирует приложение. <span class="src">permissions.3</span></li></ul></figcaption>
+</figure>
+
+<figure>
+<div class="phone"><div class="sb"><span>9:50</span><span class="dots"><i></i><i></i></span></div>
+<div class="scr">
+  <div class="appbar"><span class="ib" aria-label="Назад"><svg class="i"><use href="#i-back"/></svg></span><h4>Удалить аккаунт</h4></div>
+  <div class="pad" style="display:flex;flex-direction:column;gap:10px">
+    <div class="mut" style="font-size:12.5px">Удалим аккаунт и связанные с ним данные:</div>
+    <div class="list" style="font-size:12.5px">
+      <div class="li" style="min-height:40px">Данные пользователя</div>
+      <div class="li" style="min-height:40px">История и настройки</div>
+    </div>
+    <div class="banner warn">Подписка в магазине сама не отменится. Отмени её в магазине, иначе списания продолжатся.</div>
+    <button class="btn s">Открыть подписки магазина</button>
+    <div class="mut3">Удаление необратимо и займёт до N дней.</div>
+    <button class="btn d">Удалить навсегда</button>
+  </div>
+</div>
+<div class="gest"><i></i></div></div>
+<figcaption><span class="id">A8</span><h3>Удаление аккаунта</h3> <span class="sample">пример</span><ul>
+<li>Внутри приложения, удаляет, а не деактивирует. <span class="src">account.1</span></li>
+<li>Говорит про подписку магазина и срок удаления. <span class="src">account.3</span></li></ul></figcaption>
+</figure>
+
+</div>
+</section>
+</div>
+
+<script>
+(function(){
+  var root=document.documentElement,btn=document.getElementById('themeBtn');
+  function cur(){var t=root.dataset.theme;if(t)return t;return matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}
+  function paint(){var c=cur();btn.textContent=c==='dark'?'☀':'☾';var lbl=c==='dark'?'Включить светлую тему':'Включить тёмную тему';btn.setAttribute('aria-label',lbl);btn.title=lbl}
+  btn.addEventListener('click',function(){var n=cur()==='dark'?'light':'dark';root.dataset.theme=n;try{localStorage.setItem('theme',n)}catch(e){}paint()});
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',paint);paint();
+})();
+</script>
+</body>
+</html>

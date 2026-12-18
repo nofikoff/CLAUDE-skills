@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# The commit message against the denylist and real key values (leakscan.py), then secrets by shape (gitleaks).
+# Contract: githooks/README.md
+set -o pipefail
+command -v gitleaks >/dev/null 2>&1 || { echo "gitleaks not installed: brew install gitleaks" >&2; exit 1; }
+case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
+
+python3 "$here/leakscan.py" message "$1" || exit
+# `body` drops git's own `commit -v` tail, by the one rule `message` applies (leakscan.py message_head).
+python3 "$here/leakscan.py" body "$1" | gitleaks stdin --redact --no-banner --log-level warn

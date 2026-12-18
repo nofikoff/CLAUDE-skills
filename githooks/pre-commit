@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Denylist, private paths and real key values (leakscan.py), then secrets by shape (gitleaks).
+# Contract: githooks/README.md
+command -v gitleaks >/dev/null 2>&1 || { echo "gitleaks not installed: brew install gitleaks" >&2; exit 1; }
+case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
+
+python3 "$here/leakscan.py" staged || exit
+exec gitleaks git --pre-commit --staged --redact --no-banner --log-level warn .

@@ -1,0 +1,6 @@
+{
+  "name": "doctor-fixture",
+  "scripts": {
+    "build": "echo build"
+  }
+}

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# A conflict-free `git merge` or `git pull` commits without pre-commit; the merge result is staged against HEAD
+# here, so the same hook checks it. Contract: githooks/README.md
+case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
+
+exec "$here/pre-commit"

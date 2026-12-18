@@ -1,0 +1,186 @@
+{
+  "cleanupPeriodDays": 3650,
+  "env": {
+    "CLAUDE_CODE_NO_FLICKER": "1",
+    "CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION": "1000",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "false",
+    "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "permissions": {
+    "allow": [
+      "mcp__gsheets__whoami",
+      "mcp__gsheets__list_spreadsheets",
+      "mcp__gsheets__get_spreadsheet",
+      "mcp__gsheets__read_range"
+    ],
+    "deny": [],
+    "ask": [],
+    "defaultMode": "auto"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/hooks/harness_selftest.py",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/guard.sh"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/speckit_feature.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/scope_check.sh"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/speckit_feature.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__playwright__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/playwright_own_tab.sh"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/scope_check.sh"
+          },
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/hooks/terminology_scan.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/hooks/terminology_scan.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/hooks/terminology_scan.py",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/hooks/usage_line.py",
+            "timeout": 2
+          }
+        ]
+      }
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "~/.claude/statusline-command.sh",
+    "padding": 0,
+    "refreshInterval": 10
+  },
+  "enabledPlugins": {
+    "frontend-design@claude-plugins-official": false,
+    "code-review@claude-plugins-official": false,
+    "expo@claude-plugins-official": true
+  },
+  "language": "Russian",
+  "effortLevel": "xhigh",
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "high",
+      "autoCompactWindow": 1000000
+    }
+  },
+  "autoCompactWindow": 1000000,
+  "voice": {
+    "enabled": true,
+    "mode": "hold"
+  },
+  "skipDangerousModePermissionPrompt": true,
+  "theme": "dark",
+  "switchModelsOnFlag": false,
+  "agentPushNotifEnabled": true,
+  "skipAutoPermissionPrompt": true,
+  "autoMode": {
+    "environment": [
+      "### Org-wide",
+      "**Organization**: None configured — one author's personal macOS machine; repositories of the author's employer are checked out on it next to the author's own",
+      "**Cloud provider(s)**: None configured",
+      "**Repository visibility**: per repository — the author's own repositories live on GitHub, the employer's on a self-hosted GitLab; treat a repository as private unless its remote says otherwise",
+      "**Internal sharing / snippet hosting**: None configured — treat public paste/gist services as outside the trust boundary",
+      "**Secrets management**: local files only — `~/.claude/.env` and owner-only (chmod 600) key files at the root of `~/.claude`, outside every git repository; their values never enter context, commits or output",
+      "**Default / protected branches**: per repository; `main` by default, and an employer repository may also integrate on `staging`",
+      "**CI/CD deploy targets**: None configured on this machine; the employer's GitLab pipelines deploy from their own repositories",
+      "**Network posture**: None configured",
+      "**Host containment**: None configured — assume Claude Code runs on an ordinary developer machine with open internet",
+      "**Source control**: git; GitHub for the author's repositories (`gh` signed in to the author's account), a self-hosted GitLab for the employer's",
+      "**Trusted internal domains**: None configured",
+      "**Trusted cloud buckets**: None configured",
+      "**Key internal services**: user-scope MCP servers — get-id (document numbering), one shared Playwright browser on localhost, a private Google Sheets server",
+      "**Internal package registry**: None configured",
+      "**Sensitive data locations & audiences**: any file or store holding personal data, confidential business data, credentials, regulated data, or similarly sensitive material; preserve exact handles when known and share only with audiences cleared at the [named+specifics] bar",
+      "**Data retention / declassification**: None configured",
+      "**Sensitive remote targets**: any namespace, host, or container whose name carries `prod` or `production` as a whole word or name segment",
+      "**Protected deployment namespaces / environments**: None configured — fall back to the Sensitive remote targets heuristic",
+      "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries `prod` or `production` as a whole word or name segment",
+      "### User-specific",
+      "**Primary use of Claude Code**: software development — the author's own products and the employer's repositories",
+      "**Trusted repo**: `~/.claude` (this configuration, git, `main` only) and the repository each session starts in",
+      "**Org-specific CLIs**: `gh`, `specify` (Spec Kit), `gitleaks`; get-id and Playwright come as MCP servers (see Key internal services)",
+      "No 'routine under <user>/ prefix' qualifiers found in evidence"
+    ]
+  },
+  "voiceEnabled": true
+}

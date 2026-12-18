@@ -1,0 +1,30 @@
+{
+  "_doc": "Canonical review routing data (ADR-002). floor = the weakest model a dispatch of this role may use; profile = the agent file; shard = max files per dispatch, null = one agent over everything; max_groups = past this many groups they grow instead of multiplying (review2-full Step 4); section = where this role's Medium/Low findings render, null = «Улучшения»; optional = no record needed when the run has nothing for it, and the only roles that may be `failed`; profile builtin = a Claude Code built-in skill called through Skill, which picks its own model, so floor is null and the floor check does not apply (ADR-031).",
+  "model_rank": {"sonnet": 1, "opus": 2},
+  "roles": {
+    "reader":          {"modes": ["quick"], "floor": "sonnet", "profile": "reviewer", "shard": null, "section": null},
+    "code-review":     {"modes": ["quick"], "floor": null, "profile": "builtin", "shard": null, "section": null, "optional": true},
+    "extractor":       {"modes": ["deep"],  "floor": "sonnet", "profile": "reviewer", "shard": null, "section": null},
+    "checker":         {"modes": ["quick", "deep"], "floor": "opus", "profile": "reviewer", "shard": null, "section": null, "optional": true},
+    "skeptic":         {"modes": ["quick", "deep", "final"], "floor": "opus", "profile": "reviewer", "shard": null, "section": null, "optional": true},
+    "bug-hunter":      {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": null},
+    "architecture":    {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": null},
+    "silent-failure":  {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Тихие ошибки"},
+    "contracts":       {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Контракты компонентов"},
+    "test-coverage":   {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Покрытие тестами"},
+    "security":        {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": null},
+    "comment-hygiene": {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": null},
+    "test-quality":    {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": null},
+    "performance":     {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": null},
+    "blast-radius":    {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Волновой эффект (вне diff)"},
+    "concurrency":     {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": null},
+    "knowledge":       {"modes": ["deep"], "floor": "sonnet", "profile": "reviewer", "shard": null, "section": null},
+    "F1": {"modes": ["final"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Границы слоёв"},
+    "F2": {"modes": ["final"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Дизайн API"},
+    "F3": {"modes": ["final"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Стоимость изменений"},
+    "F4": {"modes": ["final"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Упрощения"},
+    "F5": {"modes": ["final"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Доменная модель"},
+    "F6": {"modes": ["final"], "floor": "sonnet", "profile": "reviewer", "shard": 20, "max_groups": 5, "section": "Отказоустойчивость и наблюдаемость"},
+    "F7": {"modes": ["final"], "floor": "sonnet", "profile": "reviewer", "shard": null, "section": null}
+  }
+}

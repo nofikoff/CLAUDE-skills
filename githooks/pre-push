@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Refuses a push that carries a commit without parent the receiving remote does not store, to any remote but `archive` (ADR-064).
+# $1 is the remote as typed (a name, or a URL that may carry credentials), $2 the URL git pushes to.
+# Contract: githooks/README.md
+case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
+
+exec python3 "$here/leakscan.py" prepush "$1" "$2"

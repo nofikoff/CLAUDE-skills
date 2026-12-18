@@ -1,0 +1,47 @@
+== scanned: 12 committed documents, 14 files in tree
+
+== 1. broken links between documents
+  docs/specs/billing.md:4 -> gone.md
+  (1)
+
+== 2. code paths named in docs that do not exist
+  docs/specs/billing.md:3 -> src/exporter.py
+  (1)
+
+== 3. doc references in code pointing at nothing
+  src/app.py:1 -> docs/specs/removed.md
+  (1)
+
+== 4. specs missing from the CLAUDE.md map (unreachable)
+  map: «Docs map»
+  docs/specs/orphan.md
+  (1)
+
+== 5. commands named in CLAUDE.md that the project cannot run
+  CLAUDE.md:10 -> deploy-all
+  (1)
+
+== 6. references to a superseded/deprecated ADR, unmarked
+  docs/specs/auth.md:3 -> ADR-001 (superseded by ADR-003)
+  docs/specs/orphan.md:3 -> ADR-004 (Superseded by ADR-003)
+  (2)
+
+== 7. techdebt files off the canonical header contract
+  docs/techdebt/2026-01-01-slow-export.md -> **Status:** — not in the canon (open = file exists; history = git); missing `- **Next actor:**`; missing `- **Filed:**`; missing `- **Source:**`; missing `- **Closes when:**`; missing `- **Affects:**`
+  docs/techdebt/2026-01-02-import.md -> `### Retry storm on a vendor timeout` (line 5): missing `- **Closes when:**`; `### Retry storm on a vendor timeout` (line 5): missing `- **Affects:**`
+  (2)
+
+== 8. ADRs off the canonical header contract
+  docs/adr/adr-004-export-format.md -> **Status:** field in the header
+  docs/adr/adr-005-retry-policy.md -> ## Status section
+  (2)
+
+== summary
+  broken links: 1
+  missing code paths: 1
+  dangling doc refs in code: 1
+  unreachable specs: 1
+  unknown commands: 1
+  stale ADR references: 2
+  techdebt off canon: 2
+  ADRs off canon: 2

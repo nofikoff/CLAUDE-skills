@@ -1,0 +1,15 @@
+{
+  "name": "wiki-uploader",
+  "version": "1.0.0",
+  "description": "Загрузка markdown-файлов в wiki на BookStack через REST API.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@mermaid-js/mermaid-cli": "^11.15.0"
+  }
+}

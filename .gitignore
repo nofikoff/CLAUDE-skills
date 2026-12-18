@@ -1,0 +1,78 @@
+# Claude Code writes into this directory continuously, and almost everything here is generated.
+# Hence a whitelist rather than a blacklist: ignore everything, then name what is authored.
+# A blacklist would silently start tracking whatever the next release begins writing here —
+# including the next file that happens to hold a token.
+
+/*
+!/.gitignore
+
+# Authored configuration
+!/CLAUDE.md
+!/settings.json
+!/statusline-command.sh
+!/.mcp.json
+!/.gitleaks.toml
+!/LICENSE
+!/README.md
+# The key list only; the values live in /.env, which the whitelist leaves out.
+!/.env.example
+
+# Authored instructions and code
+!/agents/
+!/githooks/
+!/hooks/
+!/lib/
+!/rules/
+!/skills/
+!/mcp/
+# Links into private/, a repository of its own: after the includes of their directories, and without a
+# trailing `/` — to git a symlink is a file, and `name/` matches only a directory.
+/skills/asana
+/mcp/gsheets
+/rules/private.md
+
+# Provenance of the vendored skills. MIT requires the notice to travel with the copy, and three
+# skills under /skills/ point at this directory — without it they cite a path the clone has not got.
+# It also holds a skill's installed dependencies (vendor/wiki-tools), which the node_modules rule
+# below keeps out of git while the manifest that pins them stays in.
+!/vendor/
+
+# Debt and decisions about this directory itself.
+!/docs/
+# After the include above, or the whitelist re-adds it: CLAUDE.md makes docs/_local/ the home of
+# author-local notes, and this was the one repository where that convention had no effect.
+/docs/_local/
+# A link into private/, for the same reason as the links under the authored code above.
+/docs/specs/gsc-oauth-app.md
+
+# Project memory of this repository. The root CLAUDE.md is the global file every repository loads,
+# so the map of these docs lives here, loaded only inside ~/.claude. Nothing else under .claude/:
+# Claude Code writes its per-project settings there.
+!/.claude/
+/.claude/*
+!/.claude/CLAUDE.md
+
+# Spec Kit: the toolkit is tracked so a clone can reproduce the packages; per-checkout state
+# (feature.json, local-config.yml) is excluded by upstream's own .specify/.gitignore.
+!/.specify/
+!/specs/
+
+# A skill's installed dependencies are not the skill: skills/wiki/node_modules alone is 415M
+# of the 416M this directory reports, against ~500K for the text of all twenty-three skills.
+node_modules/
+__pycache__/
+.idea/
+.playwright-mcp/
+*.pyc
+*.log
+
+# Last, so no later rule can re-include it: the OAuth grant of a private MCP server lives here
+# (chmod 600). Its rotation procedure lives in the private part; the value itself never enters git.
+/.google-oauth.json
+# Credentials belong in /.env (lib/claude_env.py), never beside a script.
+.env
+.env.*
+!/.env.example
+/skills/synced/
+/skills/.trash/
+/mcp/playwright/*.png

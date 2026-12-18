@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="author" content="Ruslan Novikov">
+<!-- Template: SEO plan for a client proposal. Fill contract: README.md next to this file. -->
+<title>{{Проект}} SEO-план</title>
+<style>
+/* Layout: one reading column for prose, wider measured tables; tasks as ruled entries, not cards. Granite neutrals, labradorite accent, highlighter yellow for owner questions. */
+:root {
+  --bg: #f4f6f6;
+  --surface: #ffffff;
+  --ink: #1a2023;
+  --muted: #5a666b;
+  --rule: #d3dadc;
+  --accent: #2c5b60;
+  --accent-soft: #e3eeee;
+  --crit: #a3362b;
+  --high: #a7620f;
+  --med: #35688b;
+  --low: #6a7479;
+  --ask-soft: #fbeeb8;
+  --ask-line: #c99a1a;
+  --ask-ink: #5f4300;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121618; --surface: #1a2023; --ink: #e4e9ea; --muted: #9aa6ab; --rule: #2d363a;
+    --accent: #85b9bb; --accent-soft: #1f2d2f; --crit: #e07a6e; --high: #e0a24f; --med: #7fb0d4; --low: #9aa6ab;
+    --ask-soft: #3a3116; --ask-line: #b8902a; --ask-ink: #f0d27a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121618; --surface: #1a2023; --ink: #e4e9ea; --muted: #9aa6ab; --rule: #2d363a;
+  --accent: #85b9bb; --accent-soft: #1f2d2f; --crit: #e07a6e; --high: #e0a24f; --med: #7fb0d4; --low: #9aa6ab;
+  --ask-soft: #3a3116; --ask-line: #b8902a; --ask-ink: #f0d27a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 64px;
+}
+.wrap { max-width: 1000px; margin: 0 auto; display: grid; gap: 56px; }
+.prose { max-width: 70ch; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; line-height: 1.2; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -0.01em; }
+h2 { font-size: 28px; padding-bottom: 10px; border-bottom: 2px solid var(--ink); }
+h3 { font-size: 21px; }
+p { margin: 0; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:focus-visible, summary:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+code { background: var(--accent-soft); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+section { display: grid; gap: 20px; }
+.eyebrow { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+
+header.doc { display: grid; gap: 14px; padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
+.byline { display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--muted); font-size: 14px; }
+.byline b { color: var(--ink); font-weight: 600; }
+
+.lead { font-size: 18px; line-height: 1.55; }
+ul.plain, ol.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; }
+.who { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.who div { background: var(--surface); border: 1px solid var(--rule); padding: 16px 18px; display: grid; gap: 6px; align-content: start; }
+.who h3 { font-size: 18px; }
+.who p { font-size: 15px; color: var(--muted); }
+.note { font-size: 14px; color: var(--muted); }
+
+.tbl { overflow-x: auto; border: 1px solid var(--rule); background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+th { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+td.num { text-align: right; white-space: nowrap; }
+caption { caption-side: top; text-align: left; padding: 12px 12px 4px; font-family: var(--font-display); font-size: 18px; font-weight: 600; }
+
+.chip { display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 7px; border: 1px solid currentColor; border-radius: 3px; white-space: nowrap; }
+.p-crit { color: var(--crit); } .p-high { color: var(--high); } .p-med { color: var(--med); } .p-low { color: var(--low); }
+.owner { color: var(--muted); border-color: var(--rule); }
+.ok { color: var(--accent); }
+
+/* Owner questions: one highlighter colour for the section, inline marks and task chips. */
+mark.q { background: var(--ask-soft); color: inherit; padding: 1px 4px; border-radius: 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+a.chip.ask { color: var(--ask-ink); background: var(--ask-soft); border-color: var(--ask-line); text-decoration: none; }
+a.chip.ask:hover { border-color: var(--ask-ink); }
+.asks { background: var(--ask-soft); border-left: 4px solid var(--ask-line); padding: 20px 22px; display: grid; gap: 18px; }
+.asks h3 { font-size: 19px; }
+.asks .note { color: var(--ink); opacity: 0.8; }
+.asks ol, .asks ul { margin: 0; padding-left: 1.4em; display: grid; gap: 12px; }
+.asks li { padding-left: 4px; scroll-margin-top: 16px; }
+.asks li b { display: block; }
+.asks li:target { outline: 2px solid var(--ask-line); outline-offset: 4px; }
+
+/* "Подробнее" accordions: native details, so they work without JS and open for print. */
+details.more > summary { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--accent); font-size: 14px; font-weight: 600; list-style: none; padding: 2px 0; user-select: none; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before { content: ""; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; }
+details.more[open] > summary::before { transform: rotate(45deg); }
+details.more:not([open]) > summary > span:last-child, details.more[open] > summary > span:first-child { display: none; }
+details.more[open] > summary { margin-bottom: 10px; }
+td details.more { margin-top: 4px; }
+td details.more[open] > summary { margin-bottom: 4px; }
+.toggle-all { justify-self: start; font: 600 14px/1 var(--font-body); color: var(--accent); background: var(--surface); border: 1px solid var(--rule); padding: 8px 14px; border-radius: 4px; cursor: pointer; }
+.toggle-all:hover { border-color: var(--accent); }
+
+.stage { display: grid; gap: 4px; }
+.stage-head { display: grid; gap: 6px; padding-top: 6px; }
+.stage-head p { color: var(--muted); max-width: 70ch; }
+.task { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 0 16px; padding: 16px 0; border-top: 1px solid var(--rule); scroll-margin-top: 16px; }
+.task:last-child { border-bottom: 1px solid var(--rule); }
+.task .n { font-family: var(--font-display); font-size: 22px; color: var(--accent); line-height: 1.2; }
+.task .body { display: grid; gap: 6px; min-width: 0; }
+.task .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+.task h3 { font-size: 19px; margin-right: auto; }
+.task dl { margin: 0; display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 14px; font-size: 15px; }
+.task dt { color: var(--muted); font-size: 13px; padding-top: 2px; }
+.task dd { margin: 0; min-width: 0; }
+.task dd ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; }
+.task details .note { margin-top: 10px; }
+@media (max-width: 560px) {
+  .task { grid-template-columns: 1fr; gap: 6px; }
+  .task dl { grid-template-columns: 1fr; gap: 2px; }
+  .task dd { margin-bottom: 8px; }
+  .asks { padding: 16px; }
+}
+.dont { background: var(--surface); border: 1px solid var(--crit); padding: 14px 18px; display: grid; gap: 8px; }
+.dont h3 { font-size: 17px; color: var(--crit); }
+.src li { overflow-wrap: anywhere; }
+pre { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; background: var(--surface); border: 1px solid var(--rule); padding: 12px 14px; overflow-x: auto; }
+.stack { display: grid; gap: 14px; }
+footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--rule); padding-top: 16px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="eyebrow">{{домен}} · {{чем занимается компания, город}}</div>
+  <h1>{{Проект}}: план внутренней и внешней SEO-оптимизации</h1>
+  <div class="byline">
+    <span>Автор: <b>Ruslan Novikov</b></span>
+    <span>Дата: <b>{{23 октября 2026}}</b></span>
+    <span>Основа: проверка сайта {{ДД.ММ.ГГГГ}} снаружи, без доступа к админке и Search Console</span>
+  </div>
+</header>
+
+<section>
+  <h2>Главное</h2>
+  <div class="prose" style="display:grid;gap:14px">
+    <!-- SLOT verdict: can the site compete, and the 3–4 measured facts that decide it. -->
+    <p class="lead">{{Вердикт: может ли сайт конкурировать в поиске по главным запросам и почему — 3–4 измеренных факта.}}</p>
+    <!-- SLOT competitors: how the 2–3 competitors on page one differ; Ahrefs DR comparison and what it means for links. -->
+    <p>{{Чем устроены иначе конкуренты с первой страницы; сравнение DR по Ahrefs и вывод, решают ли сейчас ссылки.}}</p>
+    <p>Работы идут в таком порядке. Сначала подключаются Search Console и учёт заявок, иначе эффект нечем будет измерить. {{Дальнейший порядок этапов для этого сайта.}} Внешняя работа — профиль в Google Картах, отзывы, каталоги и ссылки — начинается параллельно, но ссылки на сайт имеет смысл получать уже на перестроенные страницы.</p>
+    <p>Google замечает правки не сразу: на переобход и пересчёт страниц уходит 2–3 недели. Поэтому до правок снимаются текущие позиции, а эффективность оценивается примерно через месяц после сдачи работ. Контрольные замеры повторяются через 1, 2 и 3 месяца. Эти 2–3 месяца в идеале продолжается внешняя оптимизация: профиль в Картах, отзывы, ссылки и упоминания.</p>
+  </div>
+  <!-- One card per role that acts; drop a role nobody plays, never add one to fill the row. -->
+  <div class="who">
+    <div><h3>Владелец</h3><p>Отвечает на {{N}} вопросов из раздела «Вопросы владельцу» и даёт материалы: {{прайс, фото работ, доступы}}.</p></div>
+    <div><h3>Веб-мастер</h3><p>Выполняет этапы {{1–3}} на {{CMS}}: {{перечень}}.</p></div>
+    <div><h3>SEO-специалист</h3><p>Ведёт этапы 0, 3.1, 4 и 5: Search Console, семантическое ядро, тексты, внешнюю оптимизацию, контрольные замеры.</p></div>
+  </div>
+  <p class="note prose">Вопросы к владельцу <mark class="q">подсвечены жёлтым</mark>. Все они собраны в <a href="#asks">следующем разделе</a>, а в задачах плана стоят метки со ссылкой на нужный вопрос.</p>
+</section>
+
+<section id="asks">
+  <h2>Вопросы владельцу</h2>
+  <!-- Every question to the owner lives here, numbered continuously across groups; id="qN" is what task chips link to. -->
+  <div class="asks">
+    <p class="note prose">От решений {{1–7}} зависят этапы 3 и 4. Факты {{8–12}} нужны раньше, уже на этапах 0–2. Там, где у меня есть рекомендация, она указана.</p>
+
+    <h3>Решения</h3>
+    <ol class="prose">
+      <li id="q1"><b>{{Решение, которое принимает владелец}}.</b> {{Рекомендация и довод.}} Задача <a href="#t3-2">{{3.2}}</a>.</li>
+    </ol>
+
+    <h3>Уточнить факты</h3>
+    <ol class="prose" start="{{8}}">
+      <li id="q8"><b>Есть ли профиль компании в Google Картах.</b> Если есть — на какой Google-аккаунт он оформлен; SEO-специалисту нужен доступ менеджера. Задачи <a href="#t0-3">0.3</a> и <a href="#t4-1">4.1</a>.</li>
+    </ol>
+
+    <h3>Материалы</h3>
+    <ul class="prose">
+      <li>{{Материал от владельца}} (<a href="#t3-2">{{3.2}}</a>).</li>
+      <li>Доступы к {{CMS}}, Cloudflare, регистратору домена и Google-аккаунту компании.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Что проверено и что найдено</h2>
+  <p class="prose note">Все замеры сделаны {{ДД.ММ.ГГГГ}} с внешней стороны сайта, без доступа к админке и к Search Console. Как повторить каждый замер — в приложении А.</p>
+  <button type="button" class="toggle-all" aria-pressed="false">Развернуть все</button>
+
+  <!-- Three tables: Техническое состояние / Страницы и тексты / Внешнее присутствие и конкуренты.
+       A result longer than one sentence: first sentence visible, the rest under «Подробнее». -->
+  <div class="tbl"><table>
+    <caption>Техническое состояние</caption>
+    <thead><tr><th>Проверка</th><th>Результат</th><th>Важность</th></tr></thead>
+    <tbody>
+      <tr><td>{{Проверка — с пояснением термина для владельца}}</td><td>{{Первая фраза результата.}}
+        <details class="more"><summary><span>Подробнее</span><span>Свернуть</span></summary>{{Примеры, адреса, цифры.}}</details></td><td><span class="chip p-crit">Критично</span></td></tr>
+      <tr><td>robots.txt</td><td>{{Короткий результат без раскрытия.}}</td><td><span class="chip ok">В порядке</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="tbl"><table>
+    <caption>Страницы и тексты</caption>
+    <thead><tr><th>Проверка</th><th>Результат</th><th>Важность</th></tr></thead>
+    <tbody>
+      <tr><td>title — заголовок страницы в выдаче</td><td>{{…}}</td><td><span class="chip p-high">Высокий</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="tbl"><table>
+    <caption>Внешнее присутствие и конкуренты</caption>
+    <thead><tr><th>Проверка</th><th>Результат</th><th>Важность</th></tr></thead>
+    <tbody>
+      <tr><td>Ссылки на сайт по Ahrefs (DR — Domain Rating, оценка ссылочной силы домена от 0 до 100)</td><td>{{DR, число сайтов-доноров, доля dofollow.}}</td><td><span class="chip p-high">Высокий</span></td></tr>
+      <tr><td>Профиль компании в Google Картах</td><td>{{Найти не удалось.}} <mark class="q">Есть ли он и у кого доступ — <a href="#q8">вопрос №8</a>.</mark></td><td><span class="chip p-high">Неизвестно</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <p class="note prose"><b>Не проверено, и почему.</b> {{Индексация, позиции и трафик — нет доступа к Search Console и Analytics. …}}</p>
+</section>
+
+<section>
+  <h2>План работ</h2>
+  <p class="prose note">Этапы идут по порядку: каждый следующий опирается на предыдущий. Внутри этапа задачи стоят по убыванию важности. «Подробнее» у задачи раскрывает, что сделать, зачем и когда она считается готовой. Действия ссылаются на документацию Google, список — в приложении Б.</p>
+  <button type="button" class="toggle-all" aria-pressed="false">Развернуть все задачи</button>
+
+  <div class="stage">
+    <div class="stage-head"><div class="eyebrow">Этап 0</div><h3>Доступы, учёт заявок и базовый замер</h3><p>Делается до любых правок. Без снимка «до» невозможно показать, что изменилось после.</p></div>
+
+    <article class="task" id="t0-1"><div class="n">0.1</div><div class="body">
+      <div class="top"><h3>Подключить Google Search Console</h3><span class="chip p-crit">Критично</span><span class="chip owner">SEO-специалист</span></div>
+      <details class="more"><summary><span>Подробнее</span><span>Свернуть</span></summary>
+      <dl>
+        <dt>Что</dt><dd>Search Console — бесплатный сервис Google, который показывает, какие страницы в индексе и по каким запросам сайт показывается. Добавить ресурс типа «домен» с подтверждением через DNS-запись: так он покроет http, https и www. Отправить sitemap. Сохранить снимок отчётов «Индексирование страниц» и «Эффективность» как точку отсчёта.</dd>
+        <dt>Зачем</dt><dd>Это единственный источник реальных данных о показах, кликах и ошибках индексации.</dd>
+        <dt>Готово, когда</dt><dd>Sitemap принят, снимок «до» сохранён с датой.</dd>
+      </dl>
+      </details>
+    </div></article>
+
+    <article class="task" id="t0-2"><div class="n">0.2</div><div class="body">
+      <div class="top"><h3>Настроить учёт обращений в Google Analytics 4</h3><span class="chip p-high">Высокий</span><span class="chip owner">Веб-мастер</span></div>
+      <details class="more"><summary><span>Подробнее</span><span>Свернуть</span></summary>
+      <dl>
+        <dt>Что</dt><dd>Установить GA4 и завести события: нажатие на телефон, отправка формы, переход в мессенджеры.</dd>
+        <dt>Зачем</dt><dd>Цель SEO здесь — звонки и заявки, а не посещения. Без событий рост посещаемости нельзя связать с заказами.</dd>
+        <dt>Готово, когда</dt><dd>Тестовый звонок и тестовая заявка видны в отчёте «В реальном времени».</dd>
+      </dl>
+      </details>
+    </div></article>
+
+    <article class="task" id="t0-3"><div class="n">0.3</div><div class="body">
+      <div class="top"><h3>Выяснить судьбу профиля в Google Картах</h3><span class="chip p-high">Высокий</span><span class="chip owner">Владелец</span><a class="chip ask" href="#q8">Вопрос №8</a></div>
+      <details class="more"><summary><span>Подробнее</span><span>Свернуть</span></summary>
+      <dl>
+        <dt>Что</dt><dd><mark class="q">Проверить, создавался ли профиль компании (Google Business Profile) для {{точки по адресу}}, и на какой Google-аккаунт он оформлен.</mark> Передать доступ менеджера SEO-специалисту.</dd>
+        <dt>Готово, когда</dt><dd>Известно, есть ли профиль, и доступ к нему передан. Если профиля нет, задача переходит в <a href="#t4-1">4.1</a>.</dd>
+      </dl>
+      </details>
+    </div></article>
+
+    <article class="task" id="t0-4"><div class="n">0.4</div><div class="body">
+      <div class="top"><h3>Замерить текущие позиции</h3><span class="chip p-high">Высокий</span><span class="chip owner">SEO-специалист</span></div>
+      <details class="more"><summary><span>Подробнее</span><span>Свернуть</span></summary>
+      <dl>
+        <dt>Что</dt><dd>До первых правок снять выдачу Google по 20–30 запросам с привязкой к {{городу}}, для телефона и для ПК. Запросы взять из групп-кандидатов ядра (<a href="#t3-1">3.1</a>). Для каждого запроса записать позицию сайта в обычной выдаче и в блоке карты, а также кто стоит на первых местах. Запросы, которые ядро добавит позже, замерить в день утверждения ядра, до выхода новых страниц.</dd>
+        <dt>Зачем</dt><dd>Search Console показывает только запросы, по которым сайт уже показывается. По запросам, где сайта сейчас нет в выдаче, без снимка «до» рост нечем будет подтвердить.</dd>
+        <dt>Готово, когда</dt><dd>Есть таблица запросов с датой замера и позициями, и она приложена к снимку отчётов Search Console (<a href="#t0-1">0.1</a>).</dd>
+      </dl>
+      </details>
+    </div></article>
+  </div>
+
+  <!-- Stages 1–3: same task markup. Typical content —
+       1 Техническая чистка: SEO-плагин, мусор в индексе, заглушки, HTTP→HTTPS, скорость, язык движка, мелочи шаблона.
+       2 Заголовки и тексты: title/description, H1, вычитка, alt, нажимаемые контакты, «Про нас» на фактах, разметка компании.
+       3 Структура: семантическое ядро (3.1), каталог/услуги как отдельные страницы, смена адресов один раз, страницы под группы запросов, статьи по интервью с мастером, перелинковка.
+       A task waiting on the owner gets a chip in .top and the sentence inside a mark.q. -->
+  <div class="stage">
+    <div class="stage-head"><div class="eyebrow">Этап 1</div><h3>Техническая чистка</h3><p>{{Зачем этот этап.}}</p></div>
+
+    <article class="task" id="t1-1"><div class="n">1.1</div><div class="body">
+      <div class="top"><h3>{{Название задачи — глагол и объект}}</h3><span class="chip p-crit">Критично</span><span class="chip owner">Веб-мастер</span><a class="chip ask" href="#q1">Вопрос №1</a></div>
+      <details class="more"><summary><span>Подробнее</span><span>Свернуть</span></summary>
+      <dl>
+        <dt>Что</dt><dd>{{Что сделать.}} <mark class="q">{{Фраза, которая ждёт ответа владельца}} — <a href="#q1">вопрос №1</a>.</mark></dd>
+        <dt>Зачем</dt><dd>{{Зачем это бизнесу, со ссылкой на документацию Google, если довод из неё.}}</dd>
+        <dt>Готово, когда</dt><dd>{{Проверяемый критерий.}}</dd>
+      </dl>
+      </details>
+    </div></article>
+  </div>
+
+  <div class="stage">
+    <div class="stage-head"><div class="eyebrow">Этап 4</div><h3>Внешняя оптимизация</h3><p>Задачи 4.1–4.3 начинаются вместе с этапом 1: они не зависят от перестройки сайта. Ссылки (4.4–4.6) лучше вести на уже перестроенные страницы. После сдачи работ внешнюю оптимизацию — публикации в профиле, отзывы, ссылки и упоминания (4.5) — в идеале стоит продолжать ещё 2–3 месяца: за это время эффект становится измеримым.</p></div>
+
+    <!-- Typical tasks: 4.1 профиль в Google Картах, 4.2 сбор отзывов, 4.3 каталоги, 4.4 разбор своих ссылок и ссылок конкурентов, 4.5 ссылки и упоминания за счёт работы. -->
+    <article class="task" id="t4-1"><div class="n">4.1</div><div class="body">
+      <div class="top"><h3>Профиль компании в Google Картах</h3><span class="chip p-crit">Критично</span><span class="chip owner">SEO-специалист · Владелец</span><a class="chip ask" href="#q8">Вопрос №8</a></div>
+      <details class="more"><summary><span>Подробнее</span><span>Свернуть</span></summary>
+      <dl>
+        <dt>Что</dt><dd><ul>
+          <li>Название ровно как на вывеске, без добавленных ключевых слов — это правило Google. Категория, адрес, часы, телефоны, сайт, перечень услуг и товаров, фото.</li>
+          <li>Раз в 2–4 недели публиковать новость или фото выполненной работы.</li>
+        </ul></dd>
+        <dt>Зачем</dt><dd>По местным запросам Google показывает карту с компаниями над обычными результатами. Место в ней зависит от того, насколько профиль соответствует запросу, от расстояния до покупателя и от известности компании: отзывов и ссылок.</dd>
+        <dt>Готово, когда</dt><dd>Профиль подтверждён, заполнен полностью, контакты совпадают с сайтом.</dd>
+      </dl>
+      </details>
+    </div></article>
+
+    <div class="dont">
+      <h3>4.6 Чего не делаем</h3>
+      <ul class="plain">
+        <li>Не покупаем ссылки, которые передают вес, и не участвуем в обменах «ссылка за ссылку». По правилам Google это ссылочный спам, и за него сайт может потерять позиции.</li>
+        <li>Не делаем массовых прогонов по каталогам и сеток сайтов.</li>
+        <li>Платное размещение, например рекламная статья в местном издании, допустимо, но ссылка в ней обязана нести <code>rel="sponsored"</code>.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="stage-head"><div class="eyebrow">Этап 5</div><h3>Измерение результата</h3><p>Google замечает правки не сразу: на переобход и пересчёт страниц уходит 2–3 недели. Поэтому эффективность оценивается не раньше чем через месяц после сдачи работ, а итог подводится через 3 месяца. Каждый замер сравнивается с базовым снимком этапа 0 (<a href="#t0-1">0.1</a>, <a href="#t0-4">0.4</a>).</p></div>
+    <div class="tbl"><table>
+      <caption>Контрольные замеры</caption>
+      <thead><tr><th>Замер</th><th>Когда</th><th>Что можно сказать</th></tr></thead>
+      <tbody>
+        <tr><td>Базовый</td><td>До первых правок, этап 0</td><td>Точка отсчёта: позиции, показы и клики, обращения, отзывы, ссылки</td></tr>
+        <tr><td>Google заметил правки</td><td>Через 2–3 недели после каждой правки</td><td>В Search Console видны новые title и description, лишние страницы выпадают из индекса. О позициях говорить рано</td></tr>
+        <tr><td>Контроль 1 — первая оценка эффективности</td><td>Через 1 месяц после сдачи</td><td>Новые страницы в индексе, первые показы по группам ядра, обращения против базового замера</td></tr>
+        <tr><td>Контроль 2 — промежуточная оценка</td><td>Через 2 месяца после сдачи</td><td>Динамика показов, кликов и позиций; звонки и маршруты из профиля в Картах; новые отзывы</td></tr>
+        <tr><td>Контроль 3 — итоговая оценка</td><td>Через 3 месяца после сдачи</td><td>Позиции и обращения против базового замера, ссылочная сила; решение о дальнейшей работе</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl"><table>
+      <caption>Что меряем на каждом замере</caption>
+      <thead><tr><th>Что меряем</th><th>Где</th><th>Признак успеха</th></tr></thead>
+      <tbody>
+        <tr><td>Индексация</td><td>Search Console → «Индексирование страниц»</td><td>В индексе все страницы sitemap и нет лишних</td></tr>
+        <tr><td>Показы и клики по группам ядра</td><td>Search Console → «Эффективность», фильтр по страницам</td><td>Рост против снимка «до» по каждой группе</td></tr>
+        <tr><td>Позиции по 20–30 запросам в {{городе}}</td><td>Снимок выдачи с привязкой к городу по списку запросов из 0.4</td><td>Главная и категории на первой странице по своим группам</td></tr>
+        <tr><td>Обращения</td><td>GA4: звонки, формы, мессенджеры; профиль Google: звонки и маршруты</td><td>Рост числа обращений, а не только посещений</td></tr>
+        <tr><td>Отзывы</td><td>Профиль в Google</td><td>Число и средняя оценка растут каждый месяц</td></tr>
+        <tr><td>Ссылочная сила</td><td>Ahrefs Website Authority Checker: DR и число сайтов-доноров; раз в квартал</td><td>{{Цель}}; на {{ДД.ММ.ГГГГ}} — DR {{N}}, {{N}} сайтов, {{N}}% dofollow</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="titles">
+  <h2>Предлагаемые title и description</h2>
+  <p class="prose note">Черновые формулировки для задачи {{2.1}}. После ядра (3.1) их уточняют. Длина title — до 60–65 знаков, чтобы он не обрезался в выдаче.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Страница</th><th>Сейчас</th><th>Предлагаемый title</th></tr></thead>
+    <tbody>
+      <tr><td><code>/</code></td><td>{{текущий title}}</td><td>{{Что и где | Бренд}}</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Приложение А. Замеры и как их повторить</h2>
+  <p class="prose note">Дата всех замеров — {{ДД.ММ.ГГГГ}}.</p>
+  <div class="tbl"><table>
+    <caption>Основные страницы</caption>
+    <thead><tr><th>Страница</th><th>title</th><th>H1</th><th>description</th><th class="num">Слов</th><th class="num">Фото без alt</th></tr></thead>
+    <tbody>
+      <tr><td><code>/</code></td><td>{{…}}</td><td>{{нет}}</td><td>{{нет}}</td><td class="num">{{N}}</td><td class="num">{{N из N}}</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="tbl"><table>
+    <caption>Конкуренты по запросу «{{запрос}}»</caption>
+    <thead><tr><th>Страница</th><th>H1</th><th class="num">Слов</th><th>Разметка</th><th class="num">tel-ссылок</th><th class="num">Фото без alt</th><th class="num">DR</th><th class="num">Сайтов-доноров</th></tr></thead>
+    <tbody>
+      <tr><td><a href="{{url}}">{{домен — страница}}</a></td><td>{{H1}}</td><td class="num">{{N}}</td><td>{{типы}}</td><td class="num">{{N}}</td><td class="num">{{N из N}}</td><td class="num">{{DR}}</td><td class="num">{{N (N% dofollow)}}</td></tr>
+      <tr><td>{{домен}}, для сравнения</td><td>{{…}}</td><td class="num">{{…}}</td><td>{{…}}</td><td class="num">{{…}}</td><td class="num">{{…}}</td><td class="num">{{…}}</td><td class="num">{{…}}</td></tr>
+    </tbody>
+  </table></div>
+
+  <details class="more"><summary><span>Как повторить замеры</span><span>Свернуть</span></summary>
+  <div class="stack">
+  <p class="prose">Перенаправления, sitemap и время ответа:</p>
+<pre>curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" http://{{домен}}/
+curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" https://www.{{домен}}/
+curl -s https://{{домен}}/robots.txt
+for i in 1 2 3; do curl -s -o /dev/null -w "ttfb %{time_starttransfer}s\n" https://{{домен}}/; done</pre>
+  <p class="prose note">DR и число сайтов-доноров взяты из <a href="https://ahrefs.com/website-authority-checker">Ahrefs Website Authority Checker</a>: адрес вида <code>https://ahrefs.com/website-authority-checker/?input={{домен}}</code>. DR — собственная метрика Ahrefs, Google её не использует. Она годится для сравнения сайтов между собой, а не как цель.</p>
+  <p class="prose note">{{Как измерена мобильная загрузка и как разобраны страницы.}}</p>
+  </div>
+  </details>
+</section>
+
+<section>
+  <h2>Приложение Б. Источники</h2>
+  <p class="prose note">Документация Google и другие источники, на которые опираются задачи плана. Все ссылки открыты и проверены {{ДД.ММ.ГГГГ}}.</p>
+  <!-- Re-open every link before sending; keep only sources a task of this plan cites, with that task's number. -->
+  <details class="more"><summary><span>Показать {{N}} источников</span><span>Свернуть</span></summary>
+  <ul class="plain src prose">
+    <li><a href="https://developers.google.com/search/docs/fundamentals/seo-starter-guide">Google: руководство по SEO для начинающих</a> — title, заголовки, адреса, ссылки.</li>
+    <li><a href="https://developers.google.com/search/docs/appearance/title-link">Google: как формируется заголовок в выдаче</a> — задача {{2.1}}.</li>
+    <li><a href="https://developers.google.com/search/docs/appearance/snippet">Google: описание в выдаче и meta description</a> — задача {{2.1}}.</li>
+    <li><a href="https://developers.google.com/search/docs/appearance/google-images">Google: SEO для изображений, alt и имена файлов</a> — задача {{2.4}}.</li>
+    <li><a href="https://developers.google.com/search/docs/crawling-indexing/block-indexing">Google: как закрыть страницу от индексации (noindex)</a> — задача {{1.2}}.</li>
+    <li><a href="https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls">Google: дубли адресов и перенаправления</a> — задача {{1.4}}.</li>
+    <li><a href="https://developers.google.com/search/docs/crawling-indexing/url-structure">Google: структура адресов</a> — задача {{3.3}}.</li>
+    <li><a href="https://developers.google.com/search/docs/crawling-indexing/site-move-with-url-changes">Google: смена адресов, 301 и внутренние ссылки на конечный адрес</a> — задача {{3.3}}.</li>
+    <li><a href="https://developers.google.com/search/docs/crawling-indexing/links-crawlable">Google: ссылки и текст ссылок</a> — задача {{3.6}}.</li>
+    <li><a href="https://developers.google.com/search/docs/appearance/structured-data/local-business">Google: разметка LocalBusiness</a>, <a href="https://developers.google.com/search/docs/appearance/structured-data/organization">Organization</a>, <a href="https://developers.google.com/search/docs/appearance/structured-data/product-snippet">Product</a> — задачи {{2.7 и 3.2}}.</li>
+    <li><a href="https://developers.google.com/search/docs/fundamentals/creating-helpful-content">Google: полезный контент, «кто, как и зачем»</a> — задачи {{2.6 и 3.5}}.</li>
+    <li><a href="https://developers.google.com/search/docs/appearance/core-web-vitals">Google: Core Web Vitals в поиске</a>, <a href="https://web.dev/articles/vitals">web.dev: пороги LCP и CLS</a>, <a href="https://web.dev/articles/ttfb">web.dev: TTFB ≤0,8 с</a> — задача {{1.5}}.</li>
+    <li><a href="https://developers.google.com/search/docs/specialty/international/localized-versions">Google: языковые версии и hreflang</a>: язык определяется не по <code>lang</code>; каждая версия ссылается на себя и на остальные.</li>
+    <li><a href="https://support.google.com/business/answer/7091">Справка Google Business Profile: локальное ранжирование</a>: соответствие запросу, расстояние, известность; влияние отзывов — задачи 4.1 и 4.2.</li>
+    <li><a href="https://support.google.com/business/answer/3038177">Правила представления компании в Google</a>: название, адрес, отдельные точки — задача 4.1.</li>
+    <li><a href="https://developers.google.com/search/docs/essentials/spam-policies">Google: правила о спаме</a>: покупка ссылок, обмены, doorway-страницы — задачи {{3.4}} и 4.6.</li>
+    <li><a href="https://developers.google.com/search/docs/crawling-indexing/qualify-outbound-links">Google: rel="sponsored" для платных ссылок</a> — задача 4.6.</li>
+  </ul>
+  </details>
+</section>
+
+<footer>Автор: Ruslan Novikov · {{23 октября 2026}} · {{Проект}}, план SEO-оптимизации. Проверка сайта {{ДД.ММ.ГГГГ}} без доступа к админке, Search Console и Analytics.</footer>
+
+</div>
+<script>
+// Section-scoped expand/collapse; print always gets every accordion open.
+document.querySelectorAll('.toggle-all').forEach(function (btn) {
+  var closedLabel = btn.textContent;
+  btn.addEventListener('click', function () {
+    var open = btn.getAttribute('aria-pressed') !== 'true';
+    btn.closest('section').querySelectorAll('details.more').forEach(function (d) { d.open = open; });
+    btn.setAttribute('aria-pressed', String(open));
+    btn.textContent = open ? 'Свернуть все' : closedLabel;
+  });
+});
+window.addEventListener('beforeprint', function () {
+  document.querySelectorAll('details.more').forEach(function (d) { d.open = true; });
+});
+</script>
+</body>
+</html>

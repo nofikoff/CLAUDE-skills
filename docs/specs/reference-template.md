@@ -1,0 +1,1 @@
+../../skills/docs-for-agents/templates/reference-template.md

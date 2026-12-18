@@ -1,0 +1,11 @@
+# gitleaks config of ~/.claude: the default rules plus exclusions by path only, never by value pattern —
+# a value pattern would also silence a real key of the same shape. One entry per synthetic secret, checked as
+# synthetic when it was added. Paths are unanchored on the left: `gitleaks dir <clone>` reports them under
+# the clone's own path.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "synthetic PageSpeed Insights key of the psi_fetch tests"
+paths = ['''(^|/)skills/landing/tests/test_psi_fetch\.py$''']
