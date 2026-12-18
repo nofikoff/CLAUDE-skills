@@ -4,7 +4,9 @@ Unix socket `~/.claude/duet-mailbox/hook.sock`, права `0600`, катало�
 
 Common request fields: `op`, `v` (версия протокола, `1`), `pid` (`CLAUDE_PID`), `proc_start`, `session_id`, `cwd`, `at`, `cc_version`, `account`.
 
-Hook отбрасывает событие сам, до сокета, если `CLAUDE_CODE_SESSION_ATTENDED != "1"`, `CLAUDE_CODE_ENTRYPOINT` начинается с `sdk-` или во входе есть `agent_id` (`research.md` R3, FR-019).
+Hook отбрасывает событие сам, до сокета, если `CLAUDE_CODE_SESSION_ATTENDED != "1"`, `CLAUDE_CODE_ENTRYPOINT` начинается с `sdk-` или во входе есть `agent_id` (`research.md` R3, FR-019). Нет `CLAUDE_CODE_SESSION_ATTENDED` (старая версия Claude Code) — решает `CLAUDE_CODE_ENTRYPOINT`; нет и его — событие отбрасывается. Нет `CLAUDE_PID` — `pid` берётся у ближайшего предка с именем процесса `claude`.
+
+Версии: почтовый ящик принимает `v` текущей и предыдущей версии, на другую отвечает `{"error": "unsupported_version"}`, и hook выходит с кодом 0 (FR-032). Текстовые поля длиннее 64 КБ hook усекает сам, до сокета и до spool.
 
 ## `observe`
 

@@ -61,6 +61,18 @@ SQLite в `~/.claude/duet-mailbox/mailbox.db`, режим WAL. Пишет и ч�
 | `generation` | integer | новый ожидатель увеличивает; старый получает `superseded` и выходит с кодом 0 |
 | `started_at` | text | |
 
+### `access_log` — внешние вызовы (FR-029)
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | integer pk | |
+| `at` | text | |
+| `tool` | text | имя инструмента |
+| `target` | text null | имя сессии у `send`, `session_activity`, фильтр `search` |
+| `text_len` | integer null | длина текста у `send`; сам текст не пишется |
+| `client_ip` | text null | `CF-Connecting-IP`; пусто у локальных вызовов |
+| `outcome` | text | `ok` или код ошибки (`rate_limited`, `session_not_running`, …) |
+
 ### `cursor` — одна строка: `last_event_id` (spec: Read cursor)
 
 ### `meta` — `schema_version`, `last_purge`
@@ -82,7 +94,12 @@ waiting_* ── любое следующее событие хода (Stop, Us
 
 ## Retention
 
-Раз в час: удалить `events` старше 30 суток (вместе с их строками FTS), `messages` в конечном статусе старше 30 суток, `sessions` в `ended`/`lost` без событий (FR-011, SC-007).
+Раз в час: удалить `events` старше 30 суток (вместе с их строками FTS), `messages` в конечном статусе и `access_log` старше 30 суток, `sessions` в `ended`/`lost` без событий (FR-011, FR-029, SC-007).
+
+## Integrity
+
+- `events.text` не длиннее 64 КБ; длиннее — усекается с пометкой (FR-032).
+- `meta.schema_version` переносится при запуске почтового ящика; база, которая не открывается или не проходит `PRAGMA quick_check`, переименовывается в `mailbox.db.corrupt-<время>`, создаётся новая, первым событием пишется `notice` (FR-012).
 
 ## Spool
 

@@ -51,7 +51,9 @@ FTS5 по журналу (FR-023): до 10 совпадений, фрагмен�
 {"message_id": 31, "status": "queued", "session_state": "idle"}
 ```
 
-Errors: `session_not_found`, `session_not_running` (state `ended` или `lost`), `text_too_long` (> 8000 символов).
+Errors: `session_not_found`, `session_not_running` (state `ended` или `lost`), `text_too_long` (> 8000 символов), `rate_limited` (> 30 отправок в минуту на все сессии, FR-030).
+
+Каждый вызов любого инструмента пишется в `access_log` без текста (FR-029, `data-model.md`).
 
 ## `status()`
 
@@ -59,5 +61,8 @@ Errors: `session_not_found`, `session_not_running` (state `ended` или `lost`)
 
 ```json
 {"version": "1.0.0", "last_event_at": "…", "sessions": {"working": 2, "idle": 5, "waiting_permission": 0,
- "waiting_input": 0, "ended": 3, "lost": 1}, "spool_bytes": 0, "journal_events": 10422}
+ "waiting_input": 0, "ended": 3, "lost": 1}, "spool_bytes": 0, "journal_events": 10422,
+ "last_external_call_at": "…", "write_error": null}
 ```
+
+`write_error` — последняя ошибка записи журнала (заполненный диск, повреждённая база) или `null`. Проверку правила WAF делает не этот инструмент, а `duetctl.py status` на Mac (FR-028): изнутри туннеля внешний запрос с IP Mac не виден.

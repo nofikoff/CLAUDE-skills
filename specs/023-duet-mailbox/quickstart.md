@@ -50,8 +50,9 @@ Expected: обе сессии в списке за ≤ 5 с после запр�
 
 1. Автор: named tunnel, DNS-запись и правило WAF в Cloudflare; `python3 duetctl.py install` (tunnel-agent).
 2. С Mac: `curl -s -o /dev/null -w '%{http_code}' https://duet-mailbox.example.com/duet` → `403` (WAF: IP Mac не в диапазонах Anthropic).
-3. Локально: запрос без токена → `401`; с `Host: evil.example` → `421`.
-4. Автор: добавить custom connector в Duet (API key, `Authorization: Bearer`), спросить «чем я занят» — Duet перечисляет сессии из шага 3. Это же подтверждает, что Duet ходит из облака Anthropic (`research.md` R8).
+3. Локально: запрос без токена → `401`; с `Host: evil.example` → `421`; через туннель на `/other` → `404`.
+4. `python3 duetctl.py status` → строка «WAF: на месте (403)»; временно отключить правило в Cloudflare → «WAF: НЕТ (ответил почтовый ящик)» (FR-028).
+5. Автор: добавить custom connector в Duet (API key, `Authorization: Bearer`), спросить «чем я занят» — Duet перечисляет сессии из шага 3. Это же подтверждает, что Duet ходит из облака Anthropic (`research.md` R8).
 
 ## 6. Degradation (US3, SC-005)
 
