@@ -213,7 +213,7 @@ skip: true  # main session after the run: Playwright in the author's Cloudflare 
   1. `cloudflared tunnel login`: открыть напечатанный URL в Playwright и разрешить зону хоста почтового ящика.
   2. `cloudflared tunnel create duet-mailbox`, затем `cloudflared tunnel route dns duet-mailbox <host>`; после этого удалить `~/.cloudflared/cert.pem`: `tunnel run` нужен только файл credentials tunnel, а `cert.pem` управляет всеми tunnels аккаунта.
   3. В панели зоны проверить, сколько custom rules WAF допускает тариф и сколько занято. Места нет → стоп и вопрос автору. Есть → добавить правило `(http.host eq "<host>" and not ip.src in {160.79.104.0/21 153.61.208.0/20})` с действием Block (FR-014, `research.md` R8).
-  4. `python3 M/duetctl.py install --host <host>`, затем `status` → «WAF: на месте (403)».
+  4. `python3 M/duetctl.py install --host <host> --credentials ~/.cloudflared/<TunnelID>.json` — путь печатает `cloudflared tunnel create`; `cloudflared.yml` называет tunnel по `TunnelID`, потому что имя требует `cert.pem`, удалённого в п. 2. Затем `status` → «WAF: на месте (403)».
 
   Хост и имя аккаунта Cloudflare не пишутся ни в один отслеживаемый файл; хост уже закрыт записью в `private/denylist.tsv` (проверено 2026-12-18, FR-018). Расхождение формы ответа WAF с ожидаемым в T022 правится в T022, а не обходится здесь.
 
@@ -381,7 +381,7 @@ Task: "T009 test_http.py + http.py"
 - Коммит — на каждую задачу или связную группу, в `main` (constitution I).
 - Регистрация hooks — одна правка `settings.json` (T021); повторная правка нужна, только если меняется команда или набор событий.
 - Действия автора вне репозитория: connector в Duet (T038), решение о фильтре по IP при приёмке, место под правило WAF, если его нет (T023).
-- После прогона основная сессия вносит в `data-model.md` и `contracts/hook-socket.md` то, что T014 добавил по итогам S1: `events.uid` с `INSERT OR IGNORE`, `conversations.ended_at`, spool и при ответе `internal`; в `contracts/hook-socket.md` — что вырезание после декодирования режет строки целиком (`redact.py`). Orchestrator пишет только `tasks.md`.
+- После прогона основная сессия вносит в `data-model.md` и `contracts/hook-socket.md` то, что T014 добавил по итогам S1: `events.uid` с `INSERT OR IGNORE`, `conversations.ended_at`, spool и при ответе `internal`; в `contracts/hook-socket.md` — что вырезание после декодирования режет строки целиком (`redact.py`). По итогам S2: в `data-model.md` §State transitions — событие старше `sessions.state_since` не меняет ни состояние, ни `awaiting_reply`, ни ожидатель; в `contracts/duet-tools.md` — `read_messages(session=X)` не сдвигает общий курсор, а пометки почтового ящика приходят в `notices`; в `quickstart.md` §5 — `install --credentials`. Orchestrator пишет только `tasks.md`.
 
 ## Session Map
 <!-- packed-for: bundle 600K -->
