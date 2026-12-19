@@ -1,8 +1,10 @@
 """Tools for Duet (tasks.md T013, T026, contracts/duet-tools.md, FR-003, FR-005–FR-009, FR-017, FR-020, FR-023,
 FR-029, FR-030)."""
 import json
+import secrets
 import shutil
 import sqlite3
+import string
 import sys
 import tempfile
 import unittest
@@ -401,12 +403,17 @@ class SendTest(ToolsCase):
 
 
 class UndeliveredTest(ToolsCase):
+    def cut(self, filter_=lambda text: text):
+        """What `Delivery.scrub` does to messages that left the queue, with a stand-in for the secret filter."""
+        self.store.set_redacted([(message_id, filter_(text)) for message_id, text in self.store.unredacted()])
+
     def test_messages_of_an_ended_session_are_shown_once_as_undelivered(self):
         session = self.session()
         first = self.tools.send(session.name, "первое")["message_id"]
         second = self.tools.send(session.name, "второе")["message_id"]
         self.store.transition(session.id, lambda current: "ended", at=at(20, 40), end_reason="logout")
         self.assertEqual(self.rows("SELECT status FROM messages"), [("undelivered",), ("undelivered",)])
+        self.cut()
         answer = self.tools.read_messages()
         self.assertEqual(answer["undelivered"], [{"message_id": first, "session": session.name, "text": "первое"},
                                                  {"message_id": second, "session": session.name, "text": "второе"}])
@@ -417,8 +424,23 @@ class UndeliveredTest(ToolsCase):
         session = self.session()
         message = self.tools.send(session.name, "не дойдёт")["message_id"]
         sessions.check_liveness(self.store, at=at(20, 40), proc_start=lambda pid: None)
+        self.cut()
         [item] = self.tools.read_messages(session=session.name)["undelivered"]
         self.assertEqual(item["message_id"], message)
+
+    def test_an_undelivered_message_is_withheld_until_its_secrets_are_cut(self):
+        token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+        session = self.session()
+        message = self.tools.send(session.name, f"ключ {token}")["message_id"]
+        self.store.transition(session.id, lambda current: "ended", at=at(20, 40), end_reason="logout")
+        self.assertNotIn("undelivered", self.tools.read_messages())  # still as Duet sent it: not shown
+        self.assertEqual(self.rows("SELECT count(*) FROM messages WHERE reported_at IS NOT NULL"), [(0,)])
+        self.cut(lambda text: text.replace(token, "[секрет вырезан: github-pat]"))
+        answer = self.tools.read_messages()
+        self.assertEqual(answer["undelivered"], [{"message_id": message, "session": session.name,
+                                                  "text": "ключ [секрет вырезан: github-pat]"}])
+        self.assertNotIn(token, json.dumps(answer, ensure_ascii=False))
+        self.assertNotIn("undelivered", self.tools.read_messages())
 
     def test_a_delivered_message_stays_delivered_when_the_session_ends(self):
         session = self.session()

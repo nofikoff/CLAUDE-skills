@@ -34,6 +34,8 @@ REQUEST_LIMIT = 1 << 20
 # Only the request line is timed: `wait` then holds its connection open for as long as the session idles.
 READ_TIMEOUT = 5.0
 PROBE_TIMEOUT = 0.3
+# Messages one scrub pass takes through the filter at once: each text is a gitleaks process.
+SCRUB_BATCH = 20
 
 
 class IntakeError(Exception):
@@ -266,13 +268,15 @@ class Observer:
     """
 
     def __init__(self, store: Store, redactor: Redactor, *, cancel: Callable[[int, str], None] | None = None,
-                 idle: Callable[[int], None] | None = None):
+                 idle: Callable[[int], None] | None = None, stranded: Callable[[], None] | None = None):
         self.store = store
         self.redactor = redactor
         # (session, at): a prompt or an end of the conversation at `at` ends the waiter started before it.
         self.cancel = cancel
         # (session): the session has just become idle, so its queue may go to its waiter.
         self.idle = idle
+        # (): a session has just ended, so what was queued for it is undelivered and holds the text as sent.
+        self.stranded = stranded
 
     def _row(self, event: str, detail: dict[str, Any], cc_version: str | None) -> tuple[str | None, str | None]:
         """(kind, prefix) of the journal row the event leaves; kind None: no row."""
@@ -328,6 +332,8 @@ class Observer:
             return
         if self.cancel is not None and event.event in _CANCELLING:
             self.cancel(session.id, event.at)
+        if self.stranded is not None and observed.after in TERMINAL_STATES and observed.before not in TERMINAL_STATES:
+            self.stranded()
         if self.idle is not None and observed.after == "idle" and observed.before != "idle":
             self.idle(session.id)
 
@@ -354,14 +360,18 @@ class Delivery:
     Waiters live in memory, one per session (FR-024); the `waiters` table keeps their generation. One lock orders
     a waiter's start, its cancel and a claim for it, so a batch claimed for a waiter goes to that waiter. Writes
     that follow an answer (the Stop's result, the `from_duet` rows) run as tasks that `close()` waits for.
+
+    The queue table holds a message's text as sent only while it is queued and, after the claim, until the filtered
+    text is written: with the `from_duet` row for a delivered message, by `scrub` for the rest (FR-010).
     """
 
     def __init__(self, store: Store, redactor: Redactor):
         self.store = store
         self.redactor = redactor
-        self.observer = Observer(store, redactor, cancel=self.cancel, idle=self.wake)
+        self.observer = Observer(store, redactor, cancel=self.cancel, idle=self.wake, stranded=self.scrub_soon)
         self._loop = asyncio.get_running_loop()
         self._lock = asyncio.Lock()
+        self._scrubbing = asyncio.Lock()
         self._waiters: dict[int, _Waiter] = {}
         self._tasks: set[asyncio.Task] = set()
 
@@ -455,12 +465,40 @@ class Delivery:
     def _spawn_offer(self, session: int) -> None:
         self._spawn(self._offer(session))
 
-    async def _redacted(self, claim: Claim) -> list[str]:
-        return list(await asyncio.gather(*(redacted(self.redactor, text) for _, text in claim.messages)))
+    async def _clean(self, text: str) -> str:
+        """The text for the journal and the queue table: filtered, the marker when the filter failed, and empty
+        for an empty message (`redacted` answers None there)."""
+        return await redacted(self.redactor, text) or ""
 
-    async def _journal(self, session: int, claim: Claim, conversation: str | None, texts: list[str]) -> None:
+    async def _redacted(self, claim: Claim) -> list[tuple[int, str]]:
+        texts = await asyncio.gather(*(self._clean(text) for _, text in claim.messages))
+        return [(message, text) for (message, _), text in zip(claim.messages, texts)]
+
+    async def _journal(self, session: int, claim: Claim, conversation: str | None,
+                       messages: list[tuple[int, str]]) -> None:
         await asyncio.to_thread(self.store.add_from_duet, session, at=claim.at, conversation=conversation,
-                                texts=texts)
+                                messages=messages)
+
+    def scrub_soon(self) -> None:
+        """Start a `scrub` pass; any thread may call it (the liveness check runs in a worker)."""
+        with contextlib.suppress(RuntimeError):  # the loop has closed: the mailbox is stopping
+            self._loop.call_soon_threadsafe(self._spawn_scrub)
+
+    def _spawn_scrub(self) -> None:
+        self._spawn(self.scrub())
+
+    async def scrub(self) -> None:
+        """Replace the text as sent with the filtered one in every message past `queued` that still holds it.
+
+        A delivered batch gets its filtered text with its `from_duet` rows; what this pass is for is everything
+        no journal write follows: the queue of a session that ended or was lost, a batch whose journal write never
+        came (the mailbox stopped between the claim and it), and the messages of a database from before the column.
+        """
+        async with self._scrubbing:
+            while pending := await asyncio.to_thread(self.store.unredacted, SCRUB_BATCH):
+                texts = await asyncio.gather(*(self._clean(text) for _, text in pending))
+                await asyncio.to_thread(self.store.set_redacted,
+                                        [(message, text) for (message, _), text in zip(pending, texts)])
 
     def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
         task = self._loop.create_task(coro)

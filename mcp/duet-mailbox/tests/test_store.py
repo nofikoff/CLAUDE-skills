@@ -54,7 +54,7 @@ class SchemaTest(StoreCase):
         store = self.open()
         names = {row[0] for row in self.raw().execute("SELECT name FROM sqlite_master WHERE type IN ('table')")}
         self.assertTrue(TABLES <= names, TABLES - names)
-        self.assertEqual(store.schema_version(), 1)
+        self.assertEqual(store.schema_version(), 2)
 
     def test_columns_named_by_the_data_model(self):
         self.open()
@@ -63,6 +63,7 @@ class SchemaTest(StoreCase):
                    for table in ("sessions", "messages", "events", "conversations")}
         self.assertIn("awaiting_reply", columns["sessions"])
         self.assertIn("reported_at", columns["messages"])
+        self.assertIn("redacted_at", columns["messages"])
         self.assertTrue({"uid", "session", "conversation", "at", "kind", "text", "reply_to"} <= columns["events"])
         self.assertIn("ended_at", columns["conversations"])
 
@@ -85,23 +86,23 @@ class SchemaTest(StoreCase):
         self.open()
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
-    def test_schema_version_moves_from_zero_to_one_on_open(self):
+    def test_schema_version_moves_from_zero_to_the_current_one_on_open(self):
         conn = sqlite3.connect(str(self.path))
         conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         conn.execute("INSERT INTO meta VALUES ('schema_version', '0')")
         conn.commit()
         conn.close()
         store = self.open()
-        self.assertEqual(store.schema_version(), 1)
+        self.assertEqual(store.schema_version(), 2)
         row = self.raw().execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-        self.assertEqual(row[0], "1")
+        self.assertEqual(row[0], "2")
 
     def test_reopening_keeps_the_journal(self):
         store = self.open()
         notice = store.add_notice("первая")
         store.close()
         reopened = self.open()
-        self.assertEqual(reopened.schema_version(), 1)
+        self.assertEqual(reopened.schema_version(), 2)
         self.assertEqual(self.raw().execute("SELECT id, text FROM events").fetchall(), [(notice, "первая")])
 
     def test_a_newer_schema_is_refused_and_left_in_place(self):
@@ -195,7 +196,7 @@ class CorruptDatabaseTest(StoreCase):
         wal = self.tmp / "mailbox.db-wal"
         self.assertFalse(wal.exists() and b"stale wal" in wal.read_bytes())
         self.assertEqual(store.replaced, self.tmp / main[0])
-        self.assertEqual(store.schema_version(), 1)
+        self.assertEqual(store.schema_version(), 2)
         rows = self.raw().execute("SELECT session, kind, text FROM events ORDER BY id").fetchall()
         self.assertEqual(len(rows), 1)
         self.assertIsNone(rows[0][0])
@@ -245,6 +246,100 @@ class WriteErrorTest(StoreCase):
 
     def test_store_write_error_is_a_store_error(self):
         self.assertTrue(issubclass(StoreWriteError, store_module.StoreError))
+
+
+class RedactedTextTest(StoreCase):
+    """Raw Duet text lives in `messages.text` only while the message is queued (FR-010, tasks.md T041)."""
+
+    AT = "2026-12-18T21:00:00.000+00:00"
+
+    def setUp(self):
+        super().setUp()
+        self.store = self.open()
+        self.session = add_session(self.path, name="proj-abc")
+
+    def queue(self, text="как отправлено"):
+        queued = self.store.enqueue(name="proj-abc", text=text, at=self.AT, since="2026-12-18T20:59:00.000+00:00",
+                                    limit=30)
+        return queued.message_id
+
+    def row(self, message):
+        return self.raw().execute("SELECT status, text, redacted_at FROM messages WHERE id = ?", (message,)).fetchone()
+
+    def test_a_queued_message_holds_its_text_as_sent_and_is_not_pending(self):
+        message = self.queue()
+        self.assertEqual(self.row(message), ("queued", "как отправлено", None))
+        self.assertEqual(self.store.unredacted(), [])
+
+    def test_a_claimed_message_is_pending_and_the_claim_still_hands_over_the_raw_text(self):
+        message = self.queue()
+        claim = self.store.claim(self.session, by="stop", at=self.AT)
+        self.assertEqual(claim.messages, ((message, "как отправлено"),))
+        self.assertEqual(self.store.unredacted(), [(message, "как отправлено")])
+
+    def test_a_message_left_undelivered_is_pending(self):
+        message = self.queue()
+        self.store.transition(self.session, lambda current: "ended", at=self.AT, end_reason="logout")
+        self.assertEqual(self.row(message)[0], "undelivered")
+        self.assertEqual(self.store.unredacted(), [(message, "как отправлено")])
+
+    def test_replacing_the_text_ends_the_pending_state_once(self):
+        message = self.queue()
+        self.store.claim(self.session, by="stop", at=self.AT)
+        self.store.set_redacted([(message, "первая очистка")])
+        self.assertEqual(self.store.unredacted(), [])
+        status, text, redacted_at = self.row(message)
+        self.assertEqual((status, text), ("delivered", "первая очистка"))
+        self.assertIsNotNone(redacted_at)
+        self.store.set_redacted([(message, "вторая")])
+        self.assertEqual(self.row(message), (status, "первая очистка", redacted_at))
+
+    def test_a_queued_message_keeps_its_text_whatever_is_passed(self):
+        message = self.queue()
+        self.store.set_redacted([(message, "подмена")])
+        self.assertEqual(self.row(message), ("queued", "как отправлено", None))
+
+    def test_pending_messages_come_oldest_first_and_within_the_limit(self):
+        ids = [self.queue(f"сообщение {n}") for n in range(3)]
+        self.store.claim(self.session, by="stop", at=self.AT)
+        self.assertEqual([message for message, _ in self.store.unredacted(limit=2)], ids[:2])
+
+    def test_the_journal_write_of_a_delivered_batch_puts_the_cut_text_into_the_message(self):
+        first, second = self.queue("раз"), self.queue("два")
+        self.store.claim(self.session, by="stop", at=self.AT)
+        self.store.add_from_duet(self.session, at=self.AT, conversation=None,
+                                 messages=[(first, "раз [вырезано]"), (second, "два")])
+        self.assertEqual([self.row(message)[1] for message in (first, second)], ["раз [вырезано]", "два"])
+        self.assertEqual(self.store.unredacted(), [])
+        events = self.raw().execute("SELECT kind, text FROM events ORDER BY id").fetchall()
+        self.assertEqual(events, [("from_duet", "раз [вырезано]"), ("from_duet", "два")])
+
+    def test_an_undelivered_message_is_shown_only_after_its_text_is_cut(self):
+        message = self.queue("сырой текст")
+        self.store.transition(self.session, lambda current: "ended", at=self.AT, end_reason="logout")
+        self.assertEqual(self.store.take_undelivered(session=None, at=self.AT), [])
+        self.assertIsNone(self.raw().execute("SELECT reported_at FROM messages").fetchone()[0])
+        self.store.set_redacted([(message, "чистый текст")])
+        self.assertEqual(self.store.take_undelivered(session=None, at=self.AT),
+                         [(message, self.session, "чистый текст")])
+        self.assertEqual(self.store.take_undelivered(session=None, at=self.AT), [])
+
+    def test_messages_of_a_database_before_the_column_are_pending_after_the_migration(self):
+        conn = sqlite3.connect(str(self.path.with_name("old.db")))
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        for statement in store_module.MIGRATIONS[1]:
+            conn.execute(statement)
+        conn.execute("INSERT INTO meta VALUES ('schema_version', '1')")
+        conn.execute("INSERT INTO sessions (pid, proc_start, name, cwd, state, state_since, last_activity) "
+                     "VALUES (1, 'x', 'proj-old', '/tmp', 'ended', ?, ?)", (self.AT, self.AT))
+        conn.execute("INSERT INTO messages (session, text, created_at, status) "
+                     "VALUES (1, 'старый сырой', ?, 'delivered')", (self.AT,))
+        conn.commit()
+        conn.close()
+        old = Store.open(self.path.with_name("old.db"))
+        self.addCleanup(old.close)
+        self.assertEqual(old.schema_version(), 2)
+        self.assertEqual(old.unredacted(), [(1, "старый сырой")])
 
 
 class PurgeTest(StoreCase):

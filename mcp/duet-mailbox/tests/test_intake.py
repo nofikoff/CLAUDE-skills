@@ -33,6 +33,11 @@ GITLEAKS = shutil.which("gitleaks") or "/opt/homebrew/bin/gitleaks"
 START = "Fri Dec 18 21:00:00 2026"
 
 
+def random_token() -> str:
+    """A GitHub token of the shape the rules recognise, new on every call."""
+    return "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+
+
 def short_tmp() -> Path:
     # A unix socket path is limited to 104 bytes on macOS; $TMPDIR alone can take half of that.
     return Path(tempfile.mkdtemp(prefix="duet-", dir="/tmp"))
@@ -687,6 +692,28 @@ class DeliverTest(DeliveryCase):
         await self.delivery.settle()
         self.assertEqual(self.journal()[-1], ("from_duet", "ключ [секрет вырезан: github-pat]", None))
 
+    async def test_the_queue_table_keeps_no_secret_once_the_message_is_delivered(self):
+        await self.working()
+        token = random_token()
+        message = self.send(f"ключ {token}")["message_id"]
+        self.assertEqual(self.rows("SELECT text, redacted_at FROM messages"), [(f"ключ {token}", None)])  # queued
+        answer = await self.deliver("ответ", when=at(3))
+        self.assertEqual(answer["messages"], [{"id": message, "text": f"ключ {token}"}])
+        await self.delivery.settle()
+        [(text, redacted_at)] = self.rows("SELECT text, redacted_at FROM messages")
+        self.assertEqual(text, "ключ [секрет вырезан: github-pat]")
+        self.assertIsNotNone(redacted_at)
+        self.assertNotIn(token, repr(self.rows("SELECT * FROM messages")))
+        self.assertEqual(self.journal()[-1], ("from_duet", text, None))
+
+    async def test_an_empty_message_is_journalled_and_leaves_the_pending_state(self):
+        await self.working()
+        self.send("")
+        await self.deliver("ответ", when=at(3))
+        await self.delivery.settle()
+        self.assertEqual(self.journal()[-1], ("from_duet", "", None))
+        self.assertEqual(self.rows("SELECT text, redacted_at IS NOT NULL FROM messages"), [("", 1)])
+
     async def test_two_concurrent_delivers_hand_a_message_over_once(self):
         await self.working()
         message = self.send("одно")["message_id"]
@@ -711,6 +738,85 @@ class DeliverTest(DeliveryCase):
             with self.subTest(broken=broken):
                 self.assertEqual(await self.deliver(fields=broken), {"error": "bad_request"})
         self.assertEqual(self.messages(), [(message, "queued", None)])
+
+
+class ScrubTest(DeliveryCase):
+    """Messages that leave the queue without a delivery journal: a finished session's, and any a crash left."""
+
+    async def test_a_message_left_undelivered_by_a_finished_session_is_cut_and_shown_cut(self):
+        await self.observe("SessionStart", when=at(1))
+        token = random_token()
+        message = self.send(f"ключ {token}")["message_id"]
+        await self.observe("SessionEnd", when=at(2), detail={"reason": "logout"})
+        await self.delivery.settle()
+        self.assertEqual(self.rows("SELECT status, text FROM messages"),
+                         [("undelivered", "ключ [секрет вырезан: github-pat]")])
+        answer = self.tools.read_messages()
+        self.assertEqual([(item["message_id"], item["text"]) for item in answer["undelivered"]],
+                         [(message, "ключ [секрет вырезан: github-pat]")])
+        self.assertNotIn(token, json.dumps(answer, ensure_ascii=False))
+        self.assertNotIn(token, repr(self.rows("SELECT * FROM messages")))
+
+    async def test_a_message_is_not_shown_while_its_text_is_still_in_the_filter(self):
+        await self.observe("SessionStart", when=at(1))
+        message = self.send("поручение")["message_id"]
+        gated = GatedRedactor()
+        self.delivery.redactor = self.delivery.observer.redactor = gated
+        await self.observe("SessionEnd", when=at(2), detail={"reason": "logout"})
+        await self.until(lambda: self.rows("SELECT status FROM messages") == [("undelivered",)], "end applied")
+        self.assertNotIn("undelivered", self.tools.read_messages())
+        gated.gate.set()
+        await self.delivery.settle()
+        self.assertEqual([item["message_id"] for item in self.tools.read_messages()["undelivered"]], [message])
+
+    async def test_a_pass_cuts_what_a_crash_between_the_claim_and_the_journal_left_behind(self):
+        await self.observe("SessionStart", when=at(1))
+        session = self.session()[0]
+        token = random_token()
+        conn = sqlite3.connect(str(self.tmp / "mailbox.db"))
+        conn.execute("INSERT INTO messages (session, text, created_at, status, claimed_at, claimed_by) "
+                     "VALUES (?, ?, ?, 'delivered', ?, 'stop')", (session, f"ключ {token}", at(2), at(3)))
+        conn.commit()
+        conn.close()
+        await self.delivery.scrub()
+        self.assertEqual(self.rows("SELECT text FROM messages"),
+                         [("ключ [секрет вырезан: github-pat]",)])
+        self.assertEqual(self.store.unredacted(), [])
+
+    async def test_a_pass_with_nothing_pending_changes_nothing(self):
+        await self.observe("SessionStart", when=at(1))
+        message = self.send("ждёт доставки")["message_id"]
+        await self.delivery.scrub()
+        self.assertEqual(self.rows("SELECT id, text, status, redacted_at FROM messages"),
+                         [(message, "ждёт доставки", "queued", None)])
+
+
+class BrokenFilterDeliveryTest(DeliveryCase):
+    """FR-010: when the filter fails the text is not stored; the session still gets the message as sent."""
+
+    gitleaks = "/nonexistent/gitleaks"
+
+    async def test_a_delivered_message_keeps_the_marker_in_the_queue_table_and_the_journal(self):
+        token = random_token()
+        with self.assertLogs("duet_mailbox.intake", level="WARNING"):
+            await self.observe("UserPromptSubmit", when=at(1), text="ход")
+            self.send(f"ключ {token}")
+            answer = await self.deliver("ответ", when=at(3))
+            await self.delivery.settle()
+        self.assertEqual(answer["messages"][0]["text"], f"ключ {token}")
+        self.assertEqual(self.rows("SELECT text FROM messages"), [(NOT_RECORDED,)])
+        self.assertEqual(self.journal()[-1], ("from_duet", NOT_RECORDED, None))
+
+    async def test_an_undelivered_message_keeps_the_marker_and_is_shown_with_it(self):
+        await self.observe("SessionStart", when=at(1))
+        token = random_token()
+        self.send(f"ключ {token}")
+        with self.assertLogs("duet_mailbox.intake", level="WARNING"):
+            await self.observe("SessionEnd", when=at(2), detail={"reason": "logout"})
+            await self.delivery.settle()
+        [item] = self.tools.read_messages()["undelivered"]
+        self.assertEqual(item["text"], NOT_RECORDED)
+        self.assertNotIn(token, repr(self.rows("SELECT * FROM messages")))
 
 
 class WaitTest(DeliveryCase):
@@ -752,6 +858,19 @@ class WaitTest(DeliveryCase):
         self.assertEqual(self.messages(), [(message, "delivered", "waiter")])
         self.assertEqual(self.session()[2::3], ("working", message))
         self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None)])
+
+    async def test_a_secret_handed_to_a_waiter_is_cut_from_the_queue_table(self):
+        await self.observe("SessionStart", when=at(1))
+        answer, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        token = random_token()
+        message = self.send(f"ключ {token}")["message_id"]
+        self.assertEqual(await asyncio.wait_for(answer, 5),
+                         {"messages": [{"id": message, "text": f"ключ {token}"}]})
+        await self.delivery.settle()
+        self.assertEqual(self.rows("SELECT text FROM messages"),
+                         [("ключ [секрет вырезан: github-pat]",)])
+        self.assertNotIn(token, repr(self.rows("SELECT * FROM messages")))
 
     async def test_a_working_session_is_woken_at_idle_with_the_whole_queue(self):
         await self.observe("UserPromptSubmit", when=at(1), text="ход")

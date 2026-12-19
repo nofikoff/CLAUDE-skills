@@ -35,6 +35,7 @@ from duet_mailbox.store import Store  # noqa: E402
 log = logging.getLogger("duet_mailbox.server")
 
 LIVENESS_SECONDS = 60
+SCRUB_SECONDS = 60
 SPOOL_SECONDS = 60
 PURGE_SECONDS = 3600
 LOG_BYTES = 1 << 20
@@ -97,6 +98,8 @@ class Mailbox:
         self.redactor = redact.Redactor(settings.gitleaks, config=repo / ".gitleaks.toml", secrets_top=repo)
         self.scheduler = Scheduler()
         self.scheduler.every(LIVENESS_SECONDS, self.check_liveness, name="liveness")
+        # At start it cuts what a stopped mailbox left in the queue table; later it retries a pass that failed.
+        self.scheduler.every(SCRUB_SECONDS, self.scrub, name="scrub")
         self.scheduler.every(SPOOL_SECONDS, self.take_spool, name="spool")
         self.scheduler.every(PURGE_SECONDS, self.purge, name="purge")
         self.mcp = MCPServer("duet-mailbox", version=VERSION)
@@ -111,6 +114,11 @@ class Mailbox:
         lost = sessions.check_liveness(self.store)
         if lost:
             log.info("sessions lost: %s", lost)
+            if self.delivery is not None:  # what was queued for them is now undelivered, as sent
+                self.delivery.scrub_soon()
+
+    async def scrub(self) -> None:
+        await self.delivery.scrub()
 
     async def take_spool(self) -> None:
         # Through the socket's own observe handler, so a spooled event and a delivered one land alike.

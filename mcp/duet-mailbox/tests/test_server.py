@@ -171,7 +171,7 @@ class LifespanTest(MailboxCase):
     def test_store_socket_and_http_come_up_together(self):
         mailbox = server.Mailbox(self.layout, self.settings)
         client = self.client(mailbox)
-        self.assertEqual(mailbox.store.schema_version(), 1)
+        self.assertEqual(mailbox.store.schema_version(), 2)
         self.assertEqual(stat.S_IMODE(self.layout.sock.stat().st_mode), 0o600)
         self.assertIn("error", ask_socket(self.layout.sock, {"op": "ping", "v": PROTOCOL_VERSION}))
         response = client.post("/duet", json=rpc("tools/list"),
@@ -198,6 +198,43 @@ class LifespanTest(MailboxCase):
         job = dict((name, fn) for _, name, fn in mailbox.scheduler.jobs)["liveness"]
         job()
         self.assertEqual(mailbox.store.session(row.id).state, "lost")
+
+    def until(self, predicate, what):
+        deadline = time.monotonic() + 10
+        while not predicate():
+            self.assertLess(time.monotonic(), deadline, f"not reached within 10 s: {what}")
+            time.sleep(0.02)
+
+    def test_a_lost_session_has_its_queue_cut_right_after_the_liveness_pass(self):
+        token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+        mailbox = server.Mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
+        jobs = {name: fn for _, name, fn in mailbox.scheduler.jobs}
+        self.client(mailbox)
+        child = subprocess.Popen(["/usr/bin/true"])
+        child.wait()
+        row, _ = sessions.ensure_session(mailbox.store, pid=child.pid, proc_start="Fri Dec 18 21:00:00 2026",
+                                         cwd="/tmp/proj", at=protocol.utc_now())
+        mailbox.tools.send(row.name, f"ключ {token}")
+        jobs["liveness"]()
+        self.until(lambda: mailbox.store.unredacted() == [], "queue cut")
+        [item] = mailbox.tools.read_messages()["undelivered"]
+        self.assertEqual(item["text"], "ключ [секрет вырезан: github-pat]")
+
+    def test_the_text_a_stopped_mailbox_left_in_the_queue_table_is_cut_at_start(self):
+        token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+        first = server.Mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
+        self.assertIn((60, "scrub"), [(interval, name) for interval, name, _ in first.scheduler.jobs])
+        with TestClient(first.app(), base_url="http://127.0.0.1:8932"):
+            row, _ = sessions.ensure_session(first.store, pid=os.getpid(), proc_start=protocol.proc_start(os.getpid()),
+                                             cwd="/tmp/proj", at=protocol.utc_now())
+            first.tools.send(row.name, f"ключ {token}")
+            first.store.claim(row.id, by="stop", at=protocol.utc_now())  # delivered; the journal write never comes
+        mailbox = server.Mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
+        self.client(mailbox)
+        self.until(lambda: mailbox.store.unredacted() == [], "text cut at start")
+        with mailbox.store.reading() as conn:
+            self.assertEqual(conn.execute("SELECT status, text FROM messages").fetchall(),
+                             [("delivered", "ключ [секрет вырезан: github-pat]")])
 
     def test_retention_is_scheduled_every_hour_and_purges_the_journal(self):
         mailbox = server.Mailbox(self.layout, self.settings)
@@ -231,7 +268,7 @@ class LifespanTest(MailboxCase):
             mailbox = server.Mailbox(self.layout, settings)
         self.assertIn("gitleaks", "\n".join(caught.output))
         self.client(mailbox)
-        self.assertEqual(mailbox.store.schema_version(), 1)
+        self.assertEqual(mailbox.store.schema_version(), 2)
         self.assertEqual(ask_socket(self.layout.sock, observe_request("секрет или нет — не узнать")), {"ok": True})
         with mailbox.store.reading() as conn:
             self.assertEqual(conn.execute("SELECT kind, text FROM events").fetchall(),

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .protocol import clip_text, utc_now
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEFAULT_BUSY_TIMEOUT_MS = 1000
 RETENTION = timedelta(days=30)
 SESSION_STATES = ("idle", "working", "waiting_permission", "waiting_input", "ended", "lost")
@@ -193,7 +193,15 @@ _SCHEMA_V1 = (
     "INSERT INTO cursor (id, last_event_id) VALUES (1, 0)",
 )
 
-MIGRATIONS: dict[int, tuple[str, ...]] = {1: _SCHEMA_V1}
+# A message past `queued` holds the text as Duet sent it until `redacted_at` says the filter has replaced it
+# (FR-010). Rows of a v1 database are all unmarked, so the first pass of the mailbox cuts them. The partial index
+# keeps the pending lookup off the whole table.
+_SCHEMA_V2 = (
+    "ALTER TABLE messages ADD COLUMN redacted_at TEXT",
+    "CREATE INDEX messages_unredacted ON messages (id) WHERE status != 'queued' AND redacted_at IS NULL",
+)
+
+MIGRATIONS: dict[int, tuple[str, ...]] = {1: _SCHEMA_V1, 2: _SCHEMA_V2}
 
 
 class StoreError(Exception):
@@ -497,6 +505,9 @@ class Store:
               decide: Callable[[str], str | None] | None = None) -> Claim:
         """Mark the whole queue of `session` delivered in one UPDATE (FR-008, FR-024).
 
+        The claim hands over the text as sent; the rows keep it until `add_from_duet` or `set_redacted` replaces
+        it with the filtered one, and `unredacted` lists them meanwhile.
+
         `only_in`: claim only while the session is in this state, checked in the same transaction. `decide`: the
         state the claim moves the session to; a claim is the mailbox's own act, not a late hook event, so the
         stale guard of `_transition` does not apply to it.
@@ -529,22 +540,59 @@ class Store:
                 "DO UPDATE SET generation = waiters.generation + 1, started_at = excluded.started_at "
                 "RETURNING generation", (session, at)).fetchone()[0]
 
-    def add_from_duet(self, session: int, *, at: str, conversation: str | None, texts: Iterable[str]) -> list[int]:
-        """Journal rows of a delivered batch, one per message, in the order given."""
+    def add_from_duet(self, session: int, *, at: str, conversation: str | None,
+                      messages: Iterable[tuple[int, str]]) -> list[int]:
+        """Journal rows of a delivered batch, one per (message id, filtered text), in the order given.
+
+        The same transaction puts that text into the message row, so the queue table keeps the text as sent only
+        until the journal has it (FR-010).
+        """
         with self._writing() as conn:
             if conversation is not None:  # a waiter can be the first to name its conversation
                 conn.execute("INSERT INTO conversations (session_id, session, started_at) VALUES (?, ?, ?) "
                              "ON CONFLICT (session_id) DO NOTHING", (conversation, session, at))
-            return [conn.execute("INSERT INTO events (session, conversation, at, kind, text) "
-                                 "VALUES (?, ?, ?, 'from_duet', ?)",
-                                 (session, conversation, at, clip_text(text))).lastrowid for text in texts]
+            events = []
+            for message, text in messages:
+                events.append(conn.execute("INSERT INTO events (session, conversation, at, kind, text) "
+                                           "VALUES (?, ?, ?, 'from_duet', ?)",
+                                           (session, conversation, at, clip_text(text))).lastrowid)
+                conn.execute("UPDATE messages SET text = ?, redacted_at = coalesce(redacted_at, ?) WHERE id = ?",
+                             (text, utc_now(), message))
+            return events
+
+    def unredacted(self, limit: int = 20) -> list[tuple[int, str]]:
+        """(message id, text) of messages past `queued` whose text may still be as Duet sent it, oldest first.
+
+        Delivery and the end of a session leave the text there: it goes out as sent, and what the filter makes
+        of it has to be written afterwards (`add_from_duet`, `set_redacted`).
+        """
+        with self._lock:
+            return self._conn.execute(
+                "SELECT id, text FROM messages WHERE status != 'queued' AND redacted_at IS NULL ORDER BY id LIMIT ?",
+                (limit,)).fetchall()
+
+    def set_redacted(self, messages: Iterable[tuple[int, str]]) -> None:
+        """Put the filtered text into messages past `queued` that still hold the one as sent.
+
+        A queued message keeps its text, which is what the session will receive, and a message already cut is
+        left as it is.
+        """
+        now = utc_now()
+        with self._writing() as conn:
+            conn.executemany("UPDATE messages SET text = ?, redacted_at = ? "
+                             "WHERE id = ? AND status != 'queued' AND redacted_at IS NULL",
+                             [(text, now, message) for message, text in messages])
 
     def take_undelivered(self, *, session: int | None, at: str) -> list[tuple[int, int, str]]:
-        """(message id, session id, text) of undelivered messages not shown yet; marks them shown (FR-009)."""
+        """(message id, session id, text) of undelivered messages not shown yet; marks them shown (FR-009).
+
+        A message whose text is not yet filtered is left for a later call: nothing as sent goes out (FR-010).
+        """
         with self._writing() as conn:
             return sorted(conn.execute(
                 "UPDATE messages SET reported_at = ? WHERE status = 'undelivered' AND reported_at IS NULL "
-                "AND (? IS NULL OR session = ?) RETURNING id, session, text", (at, session, session)).fetchall())
+                "AND redacted_at IS NOT NULL AND (? IS NULL OR session = ?) RETURNING id, session, text",
+                (at, session, session)).fetchall())
 
     # --- reads for the tools, and their two writes -----------------------------------------------------------
 
