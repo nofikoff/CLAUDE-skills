@@ -414,6 +414,21 @@ tier: standard
 
 - [x] T041 [US2] Убрать невырезанный текст Duet из таблицы `messages` после доставки: `M/duet_mailbox/store.py` (`Store.enqueue`, `Store.claim`, `Store.take_undelivered`) кладёт в `messages.text` исходный текст `send` и хранит его до очистки через 30 суток, а в `events` (`from_duet`) этот же текст пишется уже после `redact` (`M/duet_mailbox/intake.py`, `Delivery._journal`). Значит секрет из текста Duet остаётся в `mailbox.db` 30 дней, а `read_messages` в `undelivered` отдаёт его обратно без вырезания, хотя FR-010 разрешает сырой текст только в очереди до приёма. После claim (`delivered`) и при переводе в `undelivered` заменять `messages.text` вырезанным текстом (при `RedactionError` — пометкой `[не записано: ошибка фильтра секретов]`); `take_undelivered` и `Tools.read_messages` отдают только вырезанный текст; доставка в сессию по-прежнему берёт сырой текст из ответа `claim`, как есть (FR-010, FR-008). Тест в `M/tests/test_intake.py` и `M/tests/test_tools.py`: `send` с случайным `ghp_` из 36 символов, после доставки в `messages.text` нет значения, сессия получила его как есть, а `from_duet` в журнале содержит пометку; то же для сообщения, ставшего `undelivered`: в ответе `read_messages` значения нет per FR-010, SC-010 (partial)
 
+## Phase 9: Convergence
+
+### Step 9.1: Session name in Claude Code for auto-named sessions
+
+<!-- plan-meta:
+allowed_paths:
+  - "mcp/**"
+gate_commands:
+  test_quick: "cd mcp/duet-mailbox && /usr/bin/python3 -I -m unittest discover -s tests -p 'test_hook.py'"
+  test_full: "cd mcp/duet-mailbox && uv run --with 'mcp>=2,<3' python -m unittest discover -s tests && /usr/bin/python3 -I -m unittest discover -s tests -p 'test_hook.py'"
+tier: standard
+-->
+
+- [ ] T042 [US1] Заполнять имя сессии в Claude Code и у сессий с автоматическим именем: `M/hook.py` (`observe_request`) берёт `title` только из поля `session_title` входа hook, а по документации hooks оно приходит лишь у сессии с собственным именем (`--name`, `/rename`), сгенерированное имя в нём не передаётся; в `~/.claude/sessions/*.json` у всех 24 живых сессий автора `nameSource` = `auto`, поэтому `sessions.title` и поле `title` в `list_sessions` пусты почти везде. Когда `session_title` нет, hook читает `name` из `<CLAUDE_CONFIG_DIR или ~/.claude>/sessions/<pid>.json` (только stdlib, один небольшой файл, `pid` уже известен): любая ошибка чтения, не-строка или отсутствие файла дают `title` = null и не меняют код выхода 0 (FR-012), поле `session_title` из входа имеет приоритет, длина имени ограничена `protocol.clip_text`. Файл сессии не документирован, поэтому это запасной путь, а не контракт. Тест в `M/tests/test_hook.py` под `/usr/bin/python3`: профиль во временном `CLAUDE_CONFIG_DIR` с `sessions/<pid>.json` даёт `title` в запросе `observe`; при заданном `session_title` берётся он; битый JSON и отсутствующий файл дают null, код выхода 0 per FR-003, US1/AC1 (partial)
+
 ## Session Map
 <!-- packed-for: bundle 600K -->
 
@@ -422,6 +437,7 @@ tier: standard
 - [x] S3 (~360K) Steps 4.1, 5.1, 6.1 — done 2026-12-18 22:42–23:19 (0h36m)
 - [x] S4 (~120K) Steps 7.1 — done 2026-12-19 20:44–20:57 (0h12m)
 - [x] S5 (~120K) Steps 8.1 — done 2026-12-19 21:02–21:22 (0h19m)
+- [ ] S6 (~120K) Steps 9.1 — **current**
 
 ## Progress Log
 
@@ -584,3 +600,6 @@ decided: marker column plus a sweeper (Delivery.scrub) instead of redacting at s
 
 ### S5 — dispatch 12 (2026-12-19)
 `kind=spec-verify agent=verifier model=claude-sonnet-5-5 effort=high turns=9 minutes=3.1 input=18 cache_write=53242 cache_read=347862 output=5628`
+
+### converge — dispatch 13 (2026-12-19)
+`kind=converge agent=verifier model=claude-sonnet-5-5 effort=high turns=29 minutes=4.8 input=58 cache_write=145670 cache_read=3207546 output=14871`
