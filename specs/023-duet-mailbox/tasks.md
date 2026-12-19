@@ -421,6 +421,7 @@ tier: standard
 - [x] S2 (~500K) Steps 2.5, 2.6, 3.1, 3.2, 3.4 — done 2026-12-18 22:02–22:42 (0h40m)
 - [x] S3 (~360K) Steps 4.1, 5.1, 6.1 — done 2026-12-18 22:42–23:19 (0h36m)
 - [x] S4 (~120K) Steps 7.1 — done 2026-12-19 20:44–20:57 (0h12m)
+- [ ] S5 (~120K) Steps 8.1 — **current**
 
 ## Progress Log
 
