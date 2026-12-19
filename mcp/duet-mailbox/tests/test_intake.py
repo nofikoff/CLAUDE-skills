@@ -402,6 +402,19 @@ class ObserveTest(ObserveCase):
         await self.observe("UserPromptSubmit", when=at(4), text="x", title="Импорт и выгрузка")
         self.assertEqual(self.rows("SELECT title FROM sessions"), [("Импорт и выгрузка",)])
 
+    async def test_a_late_event_fills_an_empty_title_but_never_replaces_a_set_one(self):
+        # T042: the hook reads a generated name from the session file, so a spooled event carries the name of its
+        # own time; the one that arrives after a newer state may fill the gap and nothing more.
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("UserPromptSubmit", when=at(2), text="x")
+        await self.observe("Stop", when=at(5), text="y")
+        await self.observe("UserPromptSubmit", when=at(3), text="late", title="Имя из spool")
+        self.assertEqual(self.rows("SELECT title FROM sessions"), [("Имя из spool",)])
+        await self.observe("UserPromptSubmit", when=at(4), text="later", title="Ещё более раннее имя")
+        self.assertEqual(self.rows("SELECT title FROM sessions"), [("Имя из spool",)])
+        await self.observe("UserPromptSubmit", when=at(6), text="now", title="Текущее имя")
+        self.assertEqual(self.rows("SELECT title FROM sessions"), [("Текущее имя",)])
+
     async def test_a_malformed_request_is_refused(self):
         for broken in ({"pid": "x"}, {"pid": None}, {"proc_start": None}, {"event": None}, {"at": "вчера"},
                        {"cwd": 5}, {"detail": "x"}, {"text": 5}, {"uid": 7}):

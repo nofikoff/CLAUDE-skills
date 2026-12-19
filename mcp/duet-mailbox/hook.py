@@ -22,6 +22,7 @@ CONNECT_BUDGET = 0.3
 REPLY_BUDGET = {"observe": 0.3, "deliver": 1.5}
 ANCESTOR_DEPTH = 64
 LOG_LIMIT = 64 * 1024
+SESSION_FILE_LIMIT = 64 * 1024  # the file is ~700 bytes; the bound is for the hook that must never wait on a big one
 # Which input field carries the text and the detail; the first present wins, whatever the event, so an event
 # Claude Code adds later still arrives with its known fields (FR-022).
 TEXT_FIELDS = ("prompt", "last_assistant_message", "message")
@@ -130,6 +131,25 @@ def account(environ):
     return os.path.basename(value) or None
 
 
+def session_title(hook_input, environ, pid):
+    """The input's `session_title`, else the name Claude Code keeps in `<config dir>/sessions/<pid>.json`.
+
+    The input carries the field only for a session the author named (`--name`, `/rename`); a generated name
+    reaches nobody but that file. The file is undocumented, so a read that fails is a null title and nothing
+    else: an exception here would lose the whole event, and the hook is bound by FR-012 and its budgets.
+    """
+    given = hook_input.get("session_title")
+    if isinstance(given, str) and given.strip():
+        return given
+    try:
+        config_dir = environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+        with open(os.path.join(config_dir, "sessions", "%d.json" % pid), "rb") as handle:
+            name = json.loads(handle.read(SESSION_FILE_LIMIT).decode("utf-8", "replace")).get("name")
+    except Exception:  # noqa: BLE001 — no file, a cut or foreign format, a recursion limit: all mean no title
+        return None
+    return name if isinstance(name, str) and name.strip() else None
+
+
 def clipped(value, protocol):
     if isinstance(value, str):
         return protocol.clip_text(value)
@@ -153,7 +173,7 @@ def observe_request(hook_input, environ, pid, start, version, protocol):
         "cc_version": hook_input.get("version"),
         "account": account(environ),
         "event": hook_input.get("hook_event_name"),
-        "title": hook_input.get("session_title"),
+        "title": session_title(hook_input, environ, pid),
         "text": text,
         "detail": detail,
     }

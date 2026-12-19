@@ -363,6 +363,121 @@ class RequestTest(HookCase):
         self.assertIn("no claude process", self.hook_log())
 
 
+class SessionNameTest(HookCase):
+    """T042: a session without `session_title` in the input still has the name Claude Code keeps for it.
+
+    Every case points HOME or CLAUDE_CONFIG_DIR into the temporary directory, never at the author's real
+    `~/.claude/sessions`.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.profile = self.tmp / "profile"
+
+    def write_session_file(self, content, pid=ME, profile=None):
+        folder = (profile or self.profile) / "sessions"
+        folder.mkdir(parents=True, exist_ok=True)
+        data = content if isinstance(content, bytes) else json.dumps(content).encode("utf-8")
+        (folder / ("%d.json" % pid)).write_bytes(data)
+
+    def unnamed(self):
+        payload = prompt()
+        del payload["session_title"]
+        return payload
+
+    def observe(self, payload=None, **env):
+        box = self.mailbox()
+        proc, _ = self.run_hook("observe", payload or self.unnamed(), **env)
+        self.assert_quiet_exit(proc)
+        self.assertEqual(len(box.requests), 1, self.hook_log())
+        self.assertEqual(self.spool_lines(), [])
+        return box.requests[0]
+
+    def test_the_auto_name_of_the_session_file_is_the_title(self):
+        self.write_session_file({"pid": ME, "name": "Импорт заказов", "nameSource": "auto"})
+        request = self.observe(CLAUDE_CONFIG_DIR=str(self.profile))
+        self.assertEqual(request["title"], "Импорт заказов")
+
+    def test_without_a_config_dir_the_file_is_read_from_home_dot_claude(self):
+        self.write_session_file({"name": "Из домашнего профиля"}, profile=self.tmp / ".claude")
+        self.assertEqual(self.observe()["title"], "Из домашнего профиля")
+
+    def test_the_title_of_the_input_wins_over_the_file(self):
+        self.write_session_file({"name": "сгенерированное"})
+        request = self.observe(prompt(session_title="выбрано автором"), CLAUDE_CONFIG_DIR=str(self.profile))
+        self.assertEqual(request["title"], "выбрано автором")
+
+    def test_an_empty_title_of_the_input_falls_back_to_the_file(self):
+        self.write_session_file({"name": "сгенерированное"})
+        request = self.observe(prompt(session_title=""), CLAUDE_CONFIG_DIR=str(self.profile))
+        self.assertEqual(request["title"], "сгенерированное")
+
+    def test_the_file_of_another_process_is_not_read(self):
+        self.write_session_file({"name": "чужая сессия"}, pid=ME + 1)
+        self.assertIsNone(self.observe(CLAUDE_CONFIG_DIR=str(self.profile))["title"])
+
+    def test_no_file_means_no_title_and_a_quiet_exit(self):
+        self.assertIsNone(self.observe(CLAUDE_CONFIG_DIR=str(self.profile))["title"])
+        self.assertEqual(self.hook_log(), "")
+
+    def test_a_file_that_cannot_give_a_name_means_no_title_and_the_event_still_arrives(self):
+        cases = {
+            "broken JSON": b"{not json",
+            "not an object": b'["name"]',
+            "no name": b'{"nameSource": "auto"}',
+            "name is not a string": b'{"name": 7}',
+            "name is null": b'{"name": null}',
+            "name is blank": b'{"name": "  "}',
+            "empty file": b"",
+            # Under the read limit, so the parser itself hits the recursion limit.
+            "nested past the recursion limit": b"[" * 30000 + b"]" * 30000,
+        }
+        box = self.mailbox()
+        for sent, (label, content) in enumerate(cases.items(), start=1):
+            with self.subTest(label):
+                self.write_session_file(content)
+                proc, _ = self.run_hook("observe", self.unnamed(), CLAUDE_CONFIG_DIR=str(self.profile))
+                self.assert_quiet_exit(proc)
+                self.assertEqual(len(box.requests), sent)
+                self.assertIsNone(box.requests[-1]["title"])
+        self.assertEqual(self.spool_lines(), [])
+        self.assertEqual(self.hook_log(), "")
+
+    def test_invalid_bytes_in_the_name_are_replaced(self):
+        self.write_session_file(b'{"name": "a\xffb"}')
+        self.assertEqual(self.observe(CLAUDE_CONFIG_DIR=str(self.profile))["title"], "a\ufffdb")
+
+    def test_a_directory_in_place_of_the_file_means_no_title(self):
+        (self.profile / "sessions" / ("%d.json" % ME)).mkdir(parents=True)
+        self.assertIsNone(self.observe(CLAUDE_CONFIG_DIR=str(self.profile))["title"])
+
+    def test_a_file_past_the_read_limit_is_cut_and_yields_no_title(self):
+        # One bounded read: a megabyte of padding must neither be loaded nor parsed.
+        self.write_session_file(b'{"name": "x", "pad": "' + b"a" * (1 << 20) + b'"}')
+        self.assertIsNone(self.observe(CLAUDE_CONFIG_DIR=str(self.profile))["title"])
+
+    def test_a_name_just_under_the_read_limit_arrives_within_the_text_limit(self):
+        # Past the read limit there is no name at all (the case above), so the clip of the request never has
+        # a file title to cut; this pins that the two limits leave no gap between them.
+        self.write_session_file({"name": "a" * 60000})
+        title = self.observe(CLAUDE_CONFIG_DIR=str(self.profile))["title"]
+        self.assertEqual(len(title), 60000)
+        self.assertLessEqual(len(title.encode("utf-8")), protocol.MAX_TEXT_BYTES)
+
+    def test_deliver_carries_the_file_title_too(self):
+        self.write_session_file({"name": "Импорт заказов"})
+        box = self.mailbox(answer=lambda request: {"messages": []})
+        proc, _ = self.run_hook("deliver", stop(), CLAUDE_CONFIG_DIR=str(self.profile))
+        self.assert_quiet_exit(proc)
+        self.assertEqual(box.requests[0]["title"], "Импорт заказов")
+
+    def test_the_spooled_event_keeps_the_file_title(self):
+        self.write_session_file({"name": "Импорт заказов"})
+        proc, _ = self.run_hook("observe", self.unnamed(), CLAUDE_CONFIG_DIR=str(self.profile))
+        self.assert_quiet_exit(proc)
+        self.assertEqual([line["title"] for line in self.spool_lines()], ["Импорт заказов"])
+
+
 class BudgetTest(HookCase):
     # Wall-clock bounds on a whole hook run include interpreter start, which a loaded Mac stretches past any
     # budget: the reply budget is measured on the server side, the bounds here only catch a hang.
