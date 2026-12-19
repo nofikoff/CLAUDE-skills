@@ -6,6 +6,7 @@ call leaves an access_log row without any text (FR-029).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -32,6 +33,9 @@ ACTIVITY_MAX = 50
 SEARCH_LIMIT = 10
 SNIPPET_LIMIT = 300
 SNIPPET_TOKENS = 32  # FTS5 counts tokens, not characters; the cut to 300 characters follows
+# SC-008: the whole answer, as `json.dumps(..., ensure_ascii=False)` writes it. The transport writes JSON more
+# compactly, so this measure is the stricter one.
+SEARCH_BUDGET = 4000
 SEND_LIMIT = 8000
 RATE_LIMIT = 30
 RATE_WINDOW = timedelta(seconds=60)
@@ -73,6 +77,39 @@ def fts_query(query: str) -> str | None:
     """
     phrases = ['"' + word.replace('"', '""') + '"' for word in query.split() if any(ch.isalnum() for ch in word)]
     return " ".join(phrases) or None
+
+
+def _clip(text: str, cap: int) -> str:
+    """`text` as is when it fits `cap`; otherwise its head ending in `…`, `cap` characters in all."""
+    if len(text) <= cap:
+        return text
+    return text[:cap - 1] + "…" if cap > 0 else ""
+
+
+def _search_answer(heads: list[dict[str, Any]], snippets: list[str], total: int) -> dict[str, Any]:
+    """Every snippet cut to one common length: the longest, up to SNIPPET_LIMIT, that keeps the answer in budget.
+
+    The cut is searched on the JSON text, not on raw characters: quotes and newlines in a snippet take two.
+    Fields alone over the budget (a session name of hundreds of characters) leave empty snippets.
+    """
+    def build(cap: int) -> dict[str, Any]:
+        return {"matches": [dict(head, snippet=_clip(snippet, cap)) for head, snippet in zip(heads, snippets)],
+                "total": total}
+
+    def fits(answer: dict[str, Any]) -> bool:
+        return len(json.dumps(answer, ensure_ascii=False)) <= SEARCH_BUDGET
+
+    answer = build(SNIPPET_LIMIT)
+    if fits(answer):
+        return answer
+    fitting, overflowing = 0, SNIPPET_LIMIT  # the answer only grows with the cap
+    while overflowing - fitting > 1:
+        middle = (fitting + overflowing) // 2
+        if fits(build(middle)):
+            fitting = middle
+        else:
+            overflowing = middle
+    return build(fitting)
 
 
 def _bound(value: str, field: str, *, end: bool) -> tuple[str, bool]:
@@ -229,8 +266,8 @@ class Tools:
             except sqlite3.OperationalError as exc:
                 log.warning("search refused by FTS5: %s", exc)
                 raise ToolFailure("bad_query", "запрос не разобран") from None
-        keys = ("id", "session", "at", "kind", "snippet")
-        return {"matches": [dict(zip(keys, row[:4] + (row[4][:SNIPPET_LIMIT],))) for row in rows], "total": total}
+        keys = ("id", "session", "at", "kind")
+        return _search_answer([dict(zip(keys, row[:4])) for row in rows], [row[4] for row in rows], total)
 
     def _spool_bytes(self) -> int:
         try:
@@ -267,7 +304,8 @@ DESCRIPTIONS = {
     "get_message": "Полный текст события журнала по id.",
     "search": "Поиск по журналу за 30 дней: каждое слово запроса должно встретиться в тексте, регистр не важен. "
               "session — имя сессии; since и until — дата YYYY-MM-DD или время ISO 8601. До 10 совпадений, новые "
-              "первыми, фрагмент до 300 символов; total — сколько совпадений всего.",
+              "первыми, фрагмент до 300 символов, а когда ответ длиннее 4000 символов — все фрагменты короче "
+              "поровну, обрезка отмечена «…»; total — сколько совпадений всего.",
     "status": "Состояние почтового ящика: версия, время последнего события, сессии по состояниям, объём "
               "отложенных событий (spool_bytes), число событий журнала, время последнего внешнего вызова, "
               "последняя ошибка записи журнала.",

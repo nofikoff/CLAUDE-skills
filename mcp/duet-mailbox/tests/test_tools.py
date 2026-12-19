@@ -1,5 +1,6 @@
 """Tools for Duet (tasks.md T013, T026, contracts/duet-tools.md, FR-003, FR-005–FR-009, FR-017, FR-020, FR-023,
 FR-029, FR-030)."""
+import json
 import shutil
 import sqlite3
 import sys
@@ -246,6 +247,46 @@ class SearchTest(ToolsCase):
         [match] = self.tools.search("иголка")["matches"]
         self.assertLessEqual(len(match["snippet"]), 300)
         self.assertIn("иголка", match["snippet"])
+
+    def long_matches(self, count=12, *, cwd="/Users/x/proj", filler="продолжительность "):
+        session = self.session(cwd)
+        for n in range(count):
+            self.event(session, f"иголка {n} " + filler * 40, when=at(20, n))
+        return session
+
+    def size(self, answer):
+        return len(json.dumps(answer, ensure_ascii=False))
+
+    def test_ten_long_matches_fit_4000_characters_with_the_total_untouched(self):
+        self.long_matches()  # ten snippets of 300 characters and their fields come to about 4190 (SC-008)
+        answer = self.tools.search("иголка")
+        self.assertEqual((len(answer["matches"]), answer["total"]), (10, 12))
+        self.assertLessEqual(self.size(answer), 4000)
+        snippets = [match["snippet"] for match in answer["matches"]]
+        self.assertEqual(len({len(snippet) for snippet in snippets}), 1)  # cut by the same measure
+        self.assertTrue(all("иголка" in snippet and len(snippet) <= 300 for snippet in snippets))
+
+    def test_the_budget_counts_json_escapes_not_raw_characters(self):
+        self.long_matches(filler="продолжительность\n")  # a newline is two characters in JSON
+        answer = self.tools.search("иголка")
+        self.assertLessEqual(self.size(answer), 4000)
+        self.assertTrue(all(match["snippet"].count("\n") > 10 for match in answer["matches"]))
+
+    def test_short_snippets_stay_whole_when_long_ones_are_cut(self):
+        session = self.session("/Users/x/" + "п" * 150)  # long names take the room of the answer
+        for n in range(10):
+            self.event(session, "иголка" if n % 2 else "иголка " + "продолжительность " * 40, when=at(20, n))
+        answer = self.tools.search("иголка")
+        self.assertLessEqual(self.size(answer), 4000)
+        short = {match["snippet"] for match in answer["matches"][::2]}
+        long = {len(match["snippet"]) for match in answer["matches"][1::2]}
+        self.assertEqual(short, {"иголка"})
+        self.assertEqual(len(long), 1)
+        self.assertLess(long.pop(), 300)
+
+    def test_an_answer_within_the_budget_keeps_every_snippet_at_300(self):
+        self.long_matches(count=6)
+        self.assertEqual({len(match["snippet"]) for match in self.tools.search("иголка")["matches"]}, {300})
 
     def test_filters_by_session_and_period(self):
         one, two = self.session("/a/one"), self.session("/a/two")

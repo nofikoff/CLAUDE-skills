@@ -251,6 +251,8 @@ _WAITING_NOTICE = {
 }
 KNOWN_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "Notification", "SessionEnd")
 FAILED_TURN = "ход завершился сбоем"
+# Start of the notice a /resume in a new process leaves; the earlier session's name follows (store.Observation).
+RESUMED_NOTICE = "возобновлён разговор сессии"
 # Events after which a waiter started before them has nothing left to wake (contracts/hook-socket.md §wait).
 _CANCELLING = ("UserPromptSubmit", "SessionEnd")
 
@@ -315,7 +317,8 @@ class Observer:
                 return sessions.next_state(current, event.event, event.detail)
         observation = Observation(
             session=session.id, at=event.at, uid=event.uid, conversation=event.conversation,
-            source=source if isinstance(source, str) else None, end_conversation=event.event == "SessionEnd",
+            source=source if isinstance(source, str) else None,
+            resumed=RESUMED_NOTICE if source == "resume" else None, end_conversation=event.event == "SessionEnd",
             kind=kind, text=body or "", title=clean_title, reset_awaiting=event.event == "UserPromptSubmit",
             take_reply=event.event == "Stop" and continued is None,
             reply_to=continued.prior if continued is not None else None,

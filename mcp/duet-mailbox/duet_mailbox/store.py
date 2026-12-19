@@ -55,6 +55,9 @@ class Observation:
     conversation: str | None = None
     # SessionStart: the conversation opens, or reopens when this start is newer than its end (/resume).
     source: str | None = None
+    # SessionStart of a /resume: the start of the notice left in this session when the conversation is recorded
+    # under another one; the name of that session follows it.
+    resumed: str | None = None
     end_conversation: bool = False
     # Journal row, if the event leaves one.
     kind: str | None = None
@@ -421,6 +424,10 @@ class Store:
         """Apply one hook event; None when its uid is already in the journal, and then nothing changes."""
         with self._writing() as conn:
             if obs.conversation is not None:
+                owner = conn.execute(
+                    "SELECT s.name FROM conversations c JOIN sessions s ON s.id = c.session "
+                    "WHERE c.session_id = ? AND c.session != ?",
+                    (obs.conversation, obs.session)).fetchone() if obs.resumed is not None else None
                 conn.execute(
                     "INSERT INTO conversations (session_id, session, started_at, source) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT (session_id) DO UPDATE SET "
@@ -428,6 +435,15 @@ class Store:
                     "ended_at = CASE WHEN ? AND conversations.ended_at < excluded.started_at THEN NULL "
                     "ELSE conversations.ended_at END",
                     (obs.conversation, obs.session, obs.at, obs.source, obs.source is not None))
+                if owner is not None:
+                    # The row stays with the session that opened the conversation, so this notice is the only link.
+                    # Its uid is per (session, conversation): a repeated start or a spool copy adds nothing, and a
+                    # conflict here is not the duplicate-event exit below.
+                    conn.execute(
+                        "INSERT INTO events (uid, session, conversation, at, kind, text) "
+                        "VALUES (?, ?, ?, ?, 'notice', ?) ON CONFLICT (uid) DO NOTHING",
+                        (f"resume:{obs.session}:{obs.conversation}", obs.session, obs.conversation, obs.at,
+                         clip_text(f"{obs.resumed} {owner[0]}")))
             event = None
             if obs.kind is not None:
                 # The upsert form, not INSERT OR IGNORE: that would also swallow a CHECK or NOT NULL violation.

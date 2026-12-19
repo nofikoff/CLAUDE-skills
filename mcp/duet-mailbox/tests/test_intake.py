@@ -406,6 +406,70 @@ class ObserveTest(ObserveCase):
         self.assertEqual(self.rows("SELECT count(*) FROM sessions"), [(0,)])
 
 
+class ResumeLinkTest(ObserveCase):
+    """`/resume` in a new process: the conversation of an earlier session continues in a new one (spec §Edge Cases)."""
+
+    def notices(self, pid):
+        tools = Tools(lambda: self.store, spool=self.tmp / "spool")
+        events = tools.session_activity(self.session(pid)[1])["events"]
+        return [event["text"] for event in events if event["kind"] == "notice"]
+
+    async def earlier_process(self):
+        await self.observe("SessionStart", pid=1, when=at(1), session_id="conv-1", detail={"source": "startup"})
+        await self.observe("UserPromptSubmit", pid=1, when=at(2), session_id="conv-1", text="старый запрос")
+
+    async def resume(self, *, pid=2, when=at(5), session_id="conv-1", **extra):
+        return await self.observe("SessionStart", pid=pid, when=when, session_id=session_id,
+                                  detail={"source": "resume"}, **extra)
+
+    async def test_a_resumed_conversation_leaves_a_notice_naming_the_earlier_session(self):
+        await self.earlier_process()
+        await self.resume()
+        earlier = self.session(1)[1]
+        self.assertEqual(self.notices(2), [f"возобновлён разговор сессии {earlier}"])
+        self.assertEqual(self.notices(1), [])
+        self.assertNotEqual(self.session(2)[0], self.session(1)[0])
+        self.assertEqual(self.rows("SELECT conversation, at FROM events WHERE kind = 'notice'"),
+                         [("conv-1", at(5))])
+        self.assertEqual(self.session(2)[2], "idle")  # the start itself works as before
+
+    async def test_a_repeated_session_start_leaves_no_second_notice(self):
+        await self.earlier_process()
+        await self.resume()
+        await self.resume(when=at(6))
+        self.assertEqual(len(self.notices(2)), 1)
+
+    async def test_the_spool_copy_of_the_same_start_leaves_no_second_notice(self):
+        await self.earlier_process()
+        await self.resume(uid="same")
+        await self.resume(uid="same")
+        self.assertEqual(len(self.notices(2)), 1)
+
+    async def test_a_late_prompt_before_the_start_does_not_hide_the_link(self):
+        await self.earlier_process()
+        await self.observe("UserPromptSubmit", pid=2, when=at(6), session_id="conv-1", text="первый запрос")
+        await self.resume()
+        self.assertEqual(len(self.notices(2)), 1)
+
+    async def test_resuming_inside_one_process_leaves_no_notice(self):
+        await self.observe("SessionStart", pid=1, when=at(1), session_id="conv-a", detail={"source": "startup"})
+        await self.observe("SessionEnd", pid=1, when=at(2), session_id="conv-a", detail={"reason": "clear"})
+        await self.observe("SessionStart", pid=1, when=at(3), session_id="conv-b", detail={"source": "clear"})
+        await self.observe("SessionEnd", pid=1, when=at(4), session_id="conv-b", detail={"reason": "resume"})
+        await self.resume(pid=1, session_id="conv-a")
+        self.assertEqual(self.notices(1), [])
+
+    async def test_a_resume_of_a_conversation_nobody_recorded_leaves_no_notice(self):
+        await self.resume(session_id="conv-unknown")
+        self.assertEqual(self.notices(2), [])
+
+    async def test_other_sources_leave_no_notice(self):
+        await self.earlier_process()
+        for source in ("startup", "clear", "compact"):
+            await self.observe("SessionStart", pid=2, when=at(5), session_id="conv-1", detail={"source": source})
+        self.assertEqual(self.notices(2), [])
+
+
 class RepeatTest(ObserveCase):
     async def test_the_same_uid_from_the_socket_and_then_the_spool_is_one_event(self):
         uid = uuid.uuid4().hex
