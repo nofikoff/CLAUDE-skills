@@ -547,3 +547,6 @@ decided: (1) The cut is one common length found by bisection on the whole JSON a
 
 ### S4 — dispatch 8 (2026-12-19)
 `kind=bundle agent=implementer tier=standard model=claude-sonnet-5-5 effort=xhigh turns=29 minutes=9.7 input=58 cache_write=284221 cache_read=3296613 output=36450`
+
+### S4 — dispatch 9 (2026-12-19)
+`kind=spec-verify agent=verifier model=claude-sonnet-5-5 effort=high turns=6 minutes=2.3 input=12 cache_write=40102 cache_read=149340 output=3724`
