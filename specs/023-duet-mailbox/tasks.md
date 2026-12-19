@@ -581,3 +581,6 @@ decided: marker column plus a sweeper (Delivery.scrub) instead of redacting at s
 
 ### S5 — dispatch 11 (2026-12-19)
 `kind=bundle agent=implementer tier=standard model=claude-sonnet-5-5 effort=xhigh turns=54 minutes=15.4 input=108 cache_write=223333 cache_read=9542475 output=78792`
+
+### S5 — dispatch 12 (2026-12-19)
+`kind=spec-verify agent=verifier model=claude-sonnet-5-5 effort=high turns=9 minutes=3.1 input=18 cache_write=53242 cache_read=347862 output=5628`
