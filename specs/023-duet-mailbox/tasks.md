@@ -427,7 +427,7 @@ gate_commands:
 tier: standard
 -->
 
-- [ ] T042 [US1] Заполнять имя сессии в Claude Code и у сессий с автоматическим именем: `M/hook.py` (`observe_request`) берёт `title` только из поля `session_title` входа hook, а по документации hooks оно приходит лишь у сессии с собственным именем (`--name`, `/rename`), сгенерированное имя в нём не передаётся; в `~/.claude/sessions/*.json` у всех 24 живых сессий автора `nameSource` = `auto`, поэтому `sessions.title` и поле `title` в `list_sessions` пусты почти везде. Когда `session_title` нет, hook читает `name` из `<CLAUDE_CONFIG_DIR или ~/.claude>/sessions/<pid>.json` (только stdlib, один небольшой файл, `pid` уже известен): любая ошибка чтения, не-строка или отсутствие файла дают `title` = null и не меняют код выхода 0 (FR-012), поле `session_title` из входа имеет приоритет, длина имени ограничена `protocol.clip_text`. Файл сессии не документирован, поэтому это запасной путь, а не контракт. Тест в `M/tests/test_hook.py` под `/usr/bin/python3`: профиль во временном `CLAUDE_CONFIG_DIR` с `sessions/<pid>.json` даёт `title` в запросе `observe`; при заданном `session_title` берётся он; битый JSON и отсутствующий файл дают null, код выхода 0 per FR-003, US1/AC1 (partial)
+- [x] T042 [US1] Заполнять имя сессии в Claude Code и у сессий с автоматическим именем: `M/hook.py` (`observe_request`) берёт `title` только из поля `session_title` входа hook, а по документации hooks оно приходит лишь у сессии с собственным именем (`--name`, `/rename`), сгенерированное имя в нём не передаётся; в `~/.claude/sessions/*.json` у всех 24 живых сессий автора `nameSource` = `auto`, поэтому `sessions.title` и поле `title` в `list_sessions` пусты почти везде. Когда `session_title` нет, hook читает `name` из `<CLAUDE_CONFIG_DIR или ~/.claude>/sessions/<pid>.json` (только stdlib, один небольшой файл, `pid` уже известен): любая ошибка чтения, не-строка или отсутствие файла дают `title` = null и не меняют код выхода 0 (FR-012), поле `session_title` из входа имеет приоритет, длина имени ограничена `protocol.clip_text`. Файл сессии не документирован, поэтому это запасной путь, а не контракт. Тест в `M/tests/test_hook.py` под `/usr/bin/python3`: профиль во временном `CLAUDE_CONFIG_DIR` с `sessions/<pid>.json` даёт `title` в запросе `observe`; при заданном `session_title` берётся он; битый JSON и отсутствующий файл дают null, код выхода 0 per FR-003, US1/AC1 (partial)
 
 ## Session Map
 <!-- packed-for: bundle 600K -->
@@ -603,3 +603,19 @@ decided: marker column plus a sweeper (Delivery.scrub) instead of redacting at s
 
 ### converge — dispatch 13 (2026-12-19)
 `kind=converge agent=verifier model=claude-sonnet-5-5 effort=high turns=29 minutes=4.8 input=58 cache_write=145670 cache_read=3207546 output=14871`
+
+### S6.step-9.1 — 2026-12-19
+**Completed steps:** 9.1
+**Commits:** 58acdd1
+
+### S6 — observations (2026-12-19, dispatch 14)
+plan-wrong: specs/023-duet-mailbox/data-model.md:15 still says `title` is `session_title` from the hook input; it now has a second source (the session file). The file is outside the lease (specs/**), so it is not updated and needs one line at closeout.
+plan-wrong: the task text says the name length is bounded by `protocol.clip_text`, but that clip can never fire on a file title. The bounded read (64 KB) equals MAX_TEXT_BYTES (64 KB), so an over-long name makes the file unparseable and gives null instead of a clipped title.
+redone: the first clip test (a 50000-character name expected to end with the clip marker) produced a null title, because the file was already past the read limit. I replaced it with a test at the boundary (a 60000-character name arrives whole) and kept the over-limit case in the read-limit test.
+decided: the file's `name` is not cross-checked against `sessionId` or `procStart`. Claude Code rewrites its own file at start, so pid reuse is covered. If wrong, a stale file left by a crashed process could name a new session that reused its pid until that session wrote its own file.
+decided: a failed read is not logged to hook.log. A missing file is normal on older Claude Code versions and the log would fill up. If the file format changes, titles go null again with no signal.
+decided: a blank or non-string `session_title` in the input falls back to the file. Before, it was passed through as-is, and a non-string value reached the mailbox.
+decided: the `wait` op also builds the request and so reads the file, although its request does not carry the title (WAIT_FIELDS). That is one wasted read of a file of about 700 bytes.
+
+### S6 — dispatch 14 (2026-12-19)
+`kind=bundle agent=implementer tier=standard model=claude-sonnet-5-5 effort=xhigh turns=23 minutes=7.1 input=46 cache_write=112707 cache_read=2091856 output=22327`
