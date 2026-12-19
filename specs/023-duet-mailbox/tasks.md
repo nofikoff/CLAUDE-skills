@@ -399,6 +399,21 @@ tier: standard
 - [x] T039 [US1] Закрыть расхождение SC-008 и FR-023 в `M/duet_mailbox/tools.py` (`Tools.search`): десять совпадений по 300 символов вместе с полями `id`, `session`, `at`, `kind` дают JSON около 4190 символов, а SC-008 требует не больше 4000, и теста на этот предел нет. Дописать в `M/tests/test_tools.py` тест: десять совпадений с длинными кириллическими словами, длина `json.dumps(ответ, ensure_ascii=False)` не больше 4000. Если предел превышен, укорачивать фрагменты поровну (каждый остаётся не длиннее 300 символов, FR-023), `total` не менять per SC-008 (partial)
 - [x] T040 [US1] Сделать видимой для Duet связь `/resume` в новом процессе с историей прошлой сессии: у `SessionStart` с `source` = `resume`, чей `session_id` уже записан в `conversations` за другой сессией, `M/duet_mailbox/store.py` (`Store.observe`) и `M/duet_mailbox/intake.py` (`Observer.record`) оставляют в новой сессии `notice` «возобновлён разговор сессии <имя>» — сейчас строка `conversations` остаётся за старой сессией, ни один инструмент связь не показывает. Тест в `M/tests/test_intake.py`: два процесса (`pid` + `proc_start`) с одним `session_id`, второй стартует с `source` = `resume`, `session_activity` новой сессии содержит пометку с именем прежней; повторный `SessionStart` той же сессии второй пометки не создаёт per spec §Edge Cases (`/resume` в новом процессе) (partial)
 
+## Phase 8: Convergence
+
+### Step 8.1: Raw Duet text left in the queue table
+
+<!-- plan-meta:
+allowed_paths:
+  - "mcp/**"
+gate_commands:
+  test_quick: "cd mcp/duet-mailbox && uv run --with 'mcp>=2,<3' python -m unittest discover -s tests"
+  test_full: "cd mcp/duet-mailbox && uv run --with 'mcp>=2,<3' python -m unittest discover -s tests && /usr/bin/python3 -I -m unittest discover -s tests -p 'test_hook.py'"
+tier: standard
+-->
+
+- [ ] T041 [US2] Убрать невырезанный текст Duet из таблицы `messages` после доставки: `M/duet_mailbox/store.py` (`Store.enqueue`, `Store.claim`, `Store.take_undelivered`) кладёт в `messages.text` исходный текст `send` и хранит его до очистки через 30 суток, а в `events` (`from_duet`) этот же текст пишется уже после `redact` (`M/duet_mailbox/intake.py`, `Delivery._journal`). Значит секрет из текста Duet остаётся в `mailbox.db` 30 дней, а `read_messages` в `undelivered` отдаёт его обратно без вырезания, хотя FR-010 разрешает сырой текст только в очереди до приёма. После claim (`delivered`) и при переводе в `undelivered` заменять `messages.text` вырезанным текстом (при `RedactionError` — пометкой `[не записано: ошибка фильтра секретов]`); `take_undelivered` и `Tools.read_messages` отдают только вырезанный текст; доставка в сессию по-прежнему берёт сырой текст из ответа `claim`, как есть (FR-010, FR-008). Тест в `M/tests/test_intake.py` и `M/tests/test_tools.py`: `send` с случайным `ghp_` из 36 символов, после доставки в `messages.text` нет значения, сессия получила его как есть, а `from_duet` в журнале содержит пометку; то же для сообщения, ставшего `undelivered`: в ответе `read_messages` значения нет per FR-010, SC-010 (partial)
+
 ## Session Map
 <!-- packed-for: bundle 600K -->
 
@@ -550,3 +565,6 @@ decided: (1) The cut is one common length found by bisection on the whole JSON a
 
 ### S4 — dispatch 9 (2026-12-19)
 `kind=spec-verify agent=verifier model=claude-sonnet-5-5 effort=high turns=6 minutes=2.3 input=12 cache_write=40102 cache_read=149340 output=3724`
+
+### converge — dispatch 10 (2026-12-19)
+`kind=converge agent=verifier model=claude-sonnet-5-5 effort=high turns=22 minutes=4.4 input=44 cache_write=130214 cache_read=2072932 output=10666`
