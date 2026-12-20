@@ -27,6 +27,8 @@
   | `claude -p` с `env -i` (как launchd) | `sdk-cli` | `0` | `interactive` |
 
   Вложенный `-p` перезаписывает унаследованный `cli`. Два признака независимы и совпали во всех запусках. `CLAUDE_PID` присутствует во всех.
+
+  Повторный замер 2026-12-20, Claude Code 2.1.348: `claude -p`, вложенный в интерактивную сессию, и `claude -p` под `env -i` дали в hooks `SessionStart` и `UserPromptSubmit` одно и то же — `CLAUDE_CODE_SESSION_ATTENDED=0` и `CLAUDE_CODE_ENTRYPOINT=sdk-cli`. Бинарники 2.1.336 и 2.1.346 с диска удалены, на них замер не сделан (риск принят: `spec.md` §Clarifications, Review 2026-12-20).
 - **Alternatives considered**: Поле `kind` в `sessions/<pid>.json` — у `-p` тоже `interactive`, не различает. Обход дерева процессов до файла сессии — лишний: `CLAUDE_PID` уже в окружении, а файлы сессий профиля cswap лежат в его каталоге конфигурации.
 
 ## R4. Лимиты пробуждений и продолжений

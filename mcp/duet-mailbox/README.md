@@ -57,6 +57,14 @@ launchctl kickstart -k gui/$(id -u)/local.claude.duet-mailbox   # перезап
 
 4. Новый токен — в connector Duet; публичный вход возвращает `python3 duetctl.py install --host duet-mailbox.example.com --credentials ~/.cloudflared/<TunnelID>.json`.
 
+## Accepted risks
+
+Причины принятия — [spec.md](../../specs/023-duet-mailbox/spec.md) §Clarifications, Review 2026-12-20.
+
+- Многострочный PEM-ключ, пересекающий границу 64 КБ, может оставить фрагмент в журнале.
+- Определение headless на Claude Code 2.1.336 и 2.1.346 не замерено.
+- Сырой текст события лежит в файле spool, пока почтовый ящик его не заберёт.
+
 ## Rollback
 
 1. Основная сессия удаляет девять записей hooks из `~/.claude/settings.json`; субагентам правка этого файла запрещена (`hooks/scope_check.sh`).
