@@ -41,6 +41,65 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py observe",
+            "async": true
+          },
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py wait",
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py observe",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py observe",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py observe",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py observe",
+            "timeout": 1
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -105,6 +164,21 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py deliver",
+            "timeout": 2
+          },
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py wait",
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -119,6 +193,15 @@
             "type": "command",
             "command": "python3 -I ~/.claude/hooks/usage_line.py",
             "timeout": 2
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ~/.claude/mcp/duet-mailbox/hook.py observe",
+            "async": true
           }
         ]
       }
