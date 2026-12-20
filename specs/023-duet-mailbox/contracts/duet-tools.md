@@ -6,11 +6,11 @@ Every request: `Authorization: Bearer <token>` → иначе `401`; `Host` ∉ 
 
 ## `list_sessions(include_ended: bool = false)`
 
-Список сессий без текстов (FR-003). По умолчанию — живые и завершённые за последние 2 часа. `account` — метка `cswap run` или `null` (`data-model.md`, `sessions.account`).
+Список сессий без текстов (FR-003). По умолчанию — живые и завершённые за последние 2 часа. Метки аккаунта cswap нет (`spec.md` §Clarifications, Decision 2026-12-20).
 
 ```json
 {"sessions": [{"name": "proj-7f2", "title": "Поиск по журналу", "cwd": "/Users/…/proj",
-  "state": "working", "state_since": "2026-12-18T16:30:51+02:00", "last_activity": "…", "unread": 4, "account": null}]}
+  "state": "working", "state_since": "2026-12-18T16:30:51+02:00", "last_activity": "…", "unread": 4}]}
 ```
 
 ## `read_messages(session: str | null = null)`

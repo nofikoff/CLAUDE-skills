@@ -14,7 +14,6 @@ SQLite в `~/.claude/duet-mailbox/mailbox.db`, режим WAL. Пишет и ч�
 | `name` | text unique | `<basename cwd>-<3 hex>`; hex — от хеша `pid` + `proc_start`; при совпадении — следующие 3 hex; не меняется и не переиспользуется (FR-027) |
 | `title` | text null | имя сессии в Claude Code, после вырезания секретов. Два источника в hook: `session_title` из входа (только у сессии, которую автор назвал сам) и, если его нет, `name` из `<каталог конфигурации>/sessions/<pid>.json`. Файл читается без ожидания (`O_NONBLOCK`), только обычный файл, не больше 64 КБ; любой сбой чтения — `null`. Более новое событие заменяет заголовок; событие старше `state_since` (см. State transitions) может только заполнить пустой |
 | `cwd` | text | |
-| `account` | text null | метка аккаунта cswap, только для показа: последний компонент `CLAUDE_CONFIG_DIR` (его ставит `cswap run`), иначе null (`contracts/hook-socket.md`) |
 | `state` | text | см. State transitions |
 | `state_since` | text | ISO 8601 |
 | `last_activity` | text | время последнего события |
@@ -104,7 +103,7 @@ waiting_* ── любое следующее событие хода (Stop, Us
 - `PRAGMA foreign_keys = ON` на каждом соединении: без него SQLite не проверяет ни одну fk выше.
 - `events.text` не длиннее 64 КБ; длиннее — усекается с пометкой (FR-032).
 - `PRAGMA secure_delete = ON` на каждом соединении: текст, который таблица очереди теряет (замена, retention), затирается в странице, а не остаётся в свободном месте. После замены текста как отправлено выполняется `PRAGMA wal_checkpoint(TRUNCATE)`: WAL хранит прежние страницы до checkpoint. Checkpoint, который не удался, пишется в лог и не прерывает работу — замена уже зафиксирована.
-- `meta.schema_version` переносится при запуске почтового ящика, каждая версия — в своей транзакции: v1 — исходная схема; v2 — `messages.redacted_at` и частичный индекс по строкам без замены; v3 — `DROP TABLE waiters`. Строки базы v1 приходят без `redacted_at`, и первый проход `Delivery.scrub` их заменяет. База, которая новее почтового ящика, не открывается. База, которая не открывается или не проходит `PRAGMA quick_check`, переименовывается в `mailbox.db.corrupt-<время>`, создаётся новая, первым событием пишется `notice` (FR-012).
+- `meta.schema_version` переносится при запуске почтового ящика, каждая версия — в своей транзакции: v1 — исходная схема; v2 — `messages.redacted_at` и частичный индекс по строкам без замены; v3 — `DROP TABLE waiters`; v4 — `ALTER TABLE sessions DROP COLUMN account` (метки аккаунта cswap нет, `spec.md` §Clarifications, Decision 2026-12-20). Строки базы v1 приходят без `redacted_at`, и первый проход `Delivery.scrub` их заменяет. База, которая новее почтового ящика, не открывается. База, которая не открывается или не проходит `PRAGMA quick_check`, переименовывается в `mailbox.db.corrupt-<время>`, создаётся новая, первым событием пишется `notice` (FR-012).
 
 ## config.json
 

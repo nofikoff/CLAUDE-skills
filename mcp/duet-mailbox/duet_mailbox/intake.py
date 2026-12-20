@@ -215,13 +215,13 @@ class HookEvent:
     uid: str | None
     conversation: str | None
     cc_version: str | None
-    account: str | None
     title: str | None
     text: str | None
     detail: dict[str, Any]
 
 
 def parse_event(request: dict[str, Any]) -> HookEvent:
+    """Fields beyond the contract are ignored: an older hook still sends `account` (dropped 2026-12-20)."""
     return HookEvent(
         pid=_field(request, "pid", int),
         proc_start=_field(request, "proc_start", str),
@@ -231,7 +231,6 @@ def parse_event(request: dict[str, Any]) -> HookEvent:
         uid=_field(request, "uid", str, required=False),
         conversation=_field(request, "session_id", str, required=False),
         cc_version=_field(request, "cc_version", str, required=False),
-        account=_field(request, "account", str, required=False),
         title=_field(request, "title", str, required=False),
         text=_field(request, "text", str, required=False),
         detail=_field(request, "detail", dict, required=False) or {},
@@ -338,7 +337,7 @@ class Observer:
             body = f"{prefix}: {body}" if body else prefix
         session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=event.pid,
                                              proc_start=event.proc_start, cwd=event.cwd, at=event.at,
-                                             title=clean_title, account=event.account)
+                                             title=clean_title)
         source = event.detail.get("source") if event.event == "SessionStart" else None
         reason = event.detail.get("reason") if event.event == "SessionEnd" else None
         if continued is not None:
@@ -417,8 +416,7 @@ class Delivery:
             raise BadRequest("field stop_hook_active")
         event = parse_event(dict(request, event="Stop", text=request.get("result_text"), detail={}))
         session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=event.pid,
-                                             proc_start=event.proc_start, cwd=event.cwd, at=event.at,
-                                             account=event.account)
+                                             proc_start=event.proc_start, cwd=event.cwd, at=event.at)
         # A continuation already runs on a batch; its queue waits for the waiter (research.md R4).
         claim = Claim(utc_now()) if continuing else await asyncio.to_thread(sessions.claim, self.store, session.id,
                                                                             by="stop")
@@ -447,9 +445,8 @@ class Delivery:
         cwd = _field(request, "cwd", str)
         at = normalize_at(_field(request, "at", str))
         conversation = _field(request, "session_id", str, required=False)
-        account = _field(request, "account", str, required=False)
         session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=pid, proc_start=proc_start,
-                                             cwd=cwd, at=at, account=account)
+                                             cwd=cwd, at=at)
         if session.state in TERMINAL_STATES:
             return {"cancel": True}
         waiter = _Waiter(at, conversation, self._loop.create_future())

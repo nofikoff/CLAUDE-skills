@@ -2,11 +2,11 @@
 
 Unix socket `~/.claude/duet-mailbox/hook.sock`, права `0600`, каталог `0700`. Один запрос — одно соединение: hook пишет одну строку JSON, почтовый ящик отвечает одной строкой JSON и закрывает соединение. Кодировка UTF-8; невалидные байты hook заменяет (`errors="replace"`).
 
-Common request fields: `op`, `v` (версия протокола, `1`), `pid` (`CLAUDE_PID`), `proc_start`, `session_id`, `cwd`, `at`, `cc_version`, `account`. Поле `uid` (случайный идентификатор события, один на копию по сокету и копию из spool) hook ставит в `observe` и `deliver`; у `wait` его нет.
+Common request fields: `op`, `v` (версия протокола, `1`), `pid` (`CLAUDE_PID`), `proc_start`, `session_id`, `cwd`, `at`, `cc_version`. Поле `uid` (случайный идентификатор события, один на копию по сокету и копию из spool) hook ставит в `observe` и `deliver`; у `wait` его нет.
 
 Hook отбрасывает событие сам, до сокета, если `CLAUDE_CODE_SESSION_ATTENDED != "1"`, `CLAUDE_CODE_ENTRYPOINT` начинается с `sdk-` или во входе есть `agent_id` (`research.md` R3, FR-019). Нет `CLAUDE_CODE_SESSION_ATTENDED` (старая версия Claude Code) — решает `CLAUDE_CODE_ENTRYPOINT`; нет и его — событие отбрасывается. Нет `CLAUDE_PID` — `pid` берётся у ближайшего предка с именем процесса `claude`. Процессы hook читает только через `/bin/ps` с `LC_ALL=C`: сессия из IDE запускает hooks с урезанным PATH (FR-012), а `lstart` зависит от локали.
 
-`account` — последний компонент `CLAUDE_CONFIG_DIR`, который ставит `cswap run`; переменной нет — `null`. Hook не вызывает `cswap`: один вызов стоит ~0,25 с (`hooks/usage.py`). Метка только для показа, поэтому у сессий, запущенных без `cswap run`, она пустая.
+Поля аккаунта cswap в запросе нет (`spec.md` §Clarifications, Decision 2026-12-20). Поле, которого нет в контракте, почтовый ящик пропускает, не проверяя: hook и ожидатели, запущенные до снятия поля, ещё до суток присылают `account`.
 
 Бюджеты hook: соединение с сокетом — 300 мс для любого `op`; ответ — 300 мс для `observe` и 1,5 с для `deliver` (FR-012: 2 с на весь синхронный `Stop`). Почтовый ящик не задерживает ответ вырезанием секретов: вырезание идёт асинхронным подпроцессом, параллельно для разных соединений.
 
@@ -38,7 +38,7 @@ Response: `{"ok": true}`. Socket unavailable, ответ не пришёл за 
 {"op": "deliver", "stop_hook_active": false, "result_text": "…last_assistant_message"}
 ```
 
-Кроме `stop_hook_active` и `result_text`, запрос несёт `uid` и поля `observe` (`session_id`, `cwd`, `at`, `cc_version`, `account`, `title`): результат хода записывается после ответа как событие `Stop`, и по `uid` его копия из spool, если ответ не дошёл, не даёт второй строки.
+Кроме `stop_hook_active` и `result_text`, запрос несёт `uid` и поля `observe` (`session_id`, `cwd`, `at`, `cc_version`, `title`): результат хода записывается после ответа как событие `Stop`, и по `uid` его копия из spool, если ответ не дошёл, не даёт второй строки.
 
 Response: `{"messages": [{"id": 31, "text": "…"}]}` или `{"messages": []}`. Непустой → hook печатает в stdout `{"decision": "block", "reason": "Сообщение автора через Duet:\n…"}` (несколько — одним текстом, FR-024). При `stop_hook_active: true` почтовый ящик сообщения не отдаёт: продолжение уже идёт, очередь заберёт ожидатель (лимит продолжений, `research.md` R4). Почтовый ящик отвечает сразу после claim, а `result_text` вырезает и записывает после ответа. Соединение не установлено за 300 мс, ответ не пришёл за 1,5 с или ответ `write_failed` / `internal` → в spool пишется строка `observe` с `event: Stop` и `text` = `result_text` (spool знает один формат, `data-model.md` §Spool), stdout пустой, exit 0.
 

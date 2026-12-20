@@ -156,10 +156,10 @@ class Tools:
         with self.store.reading() as conn:
             rows = conn.execute(
                 "SELECT s.name, s.title, s.cwd, s.state, s.state_since, s.last_activity, "
-                "(SELECT count(*) FROM events e WHERE e.session = s.id AND e.id > c.last_event_id), s.account "
+                "(SELECT count(*) FROM events e WHERE e.session = s.id AND e.id > c.last_event_id) "
                 f"FROM sessions s, cursor c WHERE c.id = 1 AND (? OR s.state NOT IN ({_TERMINAL}) "
                 "OR s.ended_at >= ?) ORDER BY s.last_activity DESC, s.id DESC", (include_ended, since)).fetchall()
-        keys = ("name", "title", "cwd", "state", "state_since", "last_activity", "unread", "account")
+        keys = ("name", "title", "cwd", "state", "state_since", "last_activity", "unread")
         return {"sessions": [dict(zip(keys, row)) for row in rows]}
 
     def read_messages(self, session: str | None = None) -> dict[str, Any]:
@@ -314,7 +314,7 @@ class Tools:
 DESCRIPTIONS = {
     "list_sessions": "Сессии Claude Code автора на этом Mac: имя, имя сессии в Claude Code, каталог, состояние "
                      "(idle, working, waiting_permission, waiting_input, ended, lost), последняя активность, число "
-                     "непрочитанных событий, метка аккаунта. Без текстов. По умолчанию — живые и завершённые за "
+                     "непрочитанных событий. Без текстов. По умолчанию — живые и завершённые за "
                      "последние 2 часа; include_ended=true — все.",
     "read_messages": "Непрочитанное с прошлого вызова по сессиям: до 3 последних событий на сессию (prompt — "
                      "запрос автора, result — ответ Claude, from_duet — сообщение Duet, notice — служебная "

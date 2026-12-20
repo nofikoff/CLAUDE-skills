@@ -54,7 +54,7 @@ class SchemaTest(StoreCase):
         store = self.open()
         names = {row[0] for row in self.raw().execute("SELECT name FROM sqlite_master WHERE type IN ('table')")}
         self.assertTrue(TABLES <= names, TABLES - names)
-        self.assertEqual(store.schema_version(), 3)
+        self.assertEqual(store.schema_version(), 4)
 
     def test_the_waiters_table_of_schema_v1_is_dropped_by_v3(self):
         conn = sqlite3.connect(str(self.path))
@@ -71,6 +71,22 @@ class SchemaTest(StoreCase):
 
     def tables(self):
         return {row[0] for row in self.raw().execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+    def test_the_account_column_of_schema_v3_is_dropped_by_v4_and_the_sessions_stay(self):
+        conn = sqlite3.connect(str(self.path))
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        for version in (1, 2, 3):
+            for statement in store_module.MIGRATIONS[version]:
+                conn.execute(statement)
+        conn.execute("INSERT INTO meta VALUES ('schema_version', '3')")
+        conn.execute("INSERT INTO sessions (pid, proc_start, name, cwd, account, state, state_since, last_activity) "
+                     "VALUES (1, 'x', 'proj-abc', '/tmp', 'work', 'idle', 'a', 'a')")
+        conn.commit()
+        conn.close()
+        self.open()
+        columns = {row[1] for row in self.raw().execute("PRAGMA table_info(sessions)")}
+        self.assertNotIn("account", columns)
+        self.assertEqual(self.raw().execute("SELECT name FROM sessions").fetchall(), [("proj-abc",)])
 
     def test_columns_named_by_the_data_model(self):
         self.open()
@@ -109,16 +125,16 @@ class SchemaTest(StoreCase):
         conn.commit()
         conn.close()
         store = self.open()
-        self.assertEqual(store.schema_version(), 3)
+        self.assertEqual(store.schema_version(), 4)
         row = self.raw().execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-        self.assertEqual(row[0], "3")
+        self.assertEqual(row[0], "4")
 
     def test_reopening_keeps_the_journal(self):
         store = self.open()
         notice = store.add_notice("первая")
         store.close()
         reopened = self.open()
-        self.assertEqual(reopened.schema_version(), 3)
+        self.assertEqual(reopened.schema_version(), 4)
         self.assertEqual(self.raw().execute("SELECT id, text FROM events").fetchall(), [(notice, "первая")])
 
     def test_a_newer_schema_is_refused_and_left_in_place(self):
@@ -213,7 +229,7 @@ class CorruptDatabaseTest(StoreCase):
         wal = self.tmp / "mailbox.db-wal"
         self.assertFalse(wal.exists() and b"stale wal" in wal.read_bytes())
         self.assertEqual(store.replaced, self.tmp / main[0])
-        self.assertEqual(store.schema_version(), 3)
+        self.assertEqual(store.schema_version(), 4)
         rows = self.raw().execute("SELECT session, kind, text FROM events ORDER BY id").fetchall()
         self.assertEqual(len(rows), 1)
         self.assertIsNone(rows[0][0])
@@ -400,7 +416,7 @@ class RedactedTextTest(StoreCase):
         conn.close()
         old = Store.open(self.path.with_name("old.db"))
         self.addCleanup(old.close)
-        self.assertEqual(old.schema_version(), 3)
+        self.assertEqual(old.schema_version(), 4)
         self.assertEqual(old.unredacted(), [(1, "старый сырой")])
 
 

@@ -28,6 +28,7 @@ from starlette.testclient import TestClient  # noqa: E402
 
 import server  # noqa: E402
 from duet_mailbox import PROTOCOL_VERSION, config, protocol, redact, sessions  # noqa: E402
+from duet_mailbox.store import SCHEMA_VERSION  # noqa: E402
 
 ACCEPT = "application/json, text/event-stream"
 GITLEAKS = shutil.which("gitleaks") or "/opt/homebrew/bin/gitleaks"
@@ -72,7 +73,7 @@ def rpc(method: str, params: dict = None) -> dict:
 def observe_request(text: str) -> dict:
     return {"op": "observe", "v": PROTOCOL_VERSION, "uid": uuid.uuid4().hex, "pid": os.getpid(),
             "proc_start": protocol.proc_start(os.getpid()), "session_id": "conv-1", "cwd": "/Users/x/proj",
-            "at": protocol.utc_now(), "cc_version": "2.1.352", "account": None, "event": "UserPromptSubmit",
+            "at": protocol.utc_now(), "cc_version": "2.1.352", "event": "UserPromptSubmit",
             "title": None, "text": text, "detail": {}}
 
 
@@ -171,7 +172,7 @@ class LifespanTest(MailboxCase):
     def test_store_socket_and_http_come_up_together(self):
         mailbox = server.Mailbox(self.layout, self.settings)
         client = self.client(mailbox)
-        self.assertEqual(mailbox.store.schema_version(), 3)
+        self.assertEqual(mailbox.store.schema_version(), SCHEMA_VERSION)
         self.assertEqual(stat.S_IMODE(self.layout.sock.stat().st_mode), 0o600)
         self.assertIn("error", ask_socket(self.layout.sock, {"op": "ping", "v": PROTOCOL_VERSION}))
         response = client.post("/duet", json=rpc("tools/list"),
@@ -269,7 +270,7 @@ class LifespanTest(MailboxCase):
             mailbox = server.Mailbox(self.layout, settings)
         self.assertIn("gitleaks", "\n".join(caught.output))
         self.client(mailbox)
-        self.assertEqual(mailbox.store.schema_version(), 3)
+        self.assertEqual(mailbox.store.schema_version(), SCHEMA_VERSION)
         self.assertEqual(ask_socket(self.layout.sock, observe_request("секрет или нет — не узнать")), {"ok": True})
         with mailbox.store.reading() as conn:
             self.assertEqual(conn.execute("SELECT kind, text FROM events").fetchall(),

@@ -20,7 +20,7 @@ from .protocol import clip_text, utc_now
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_BUSY_TIMEOUT_MS = 1000
 RETENTION = timedelta(days=30)
 SESSION_STATES = ("idle", "working", "waiting_permission", "waiting_input", "ended", "lost")
@@ -36,7 +36,6 @@ class SessionRow:
     name: str
     title: str | None
     cwd: str
-    account: str | None
     state: str
     state_since: str
     last_activity: str
@@ -212,7 +211,11 @@ _SCHEMA_V2 = (
 # decided in memory by `at` (intake.Delivery.wait).
 _SCHEMA_V3 = ("DROP TABLE IF EXISTS waiters",)
 
-MIGRATIONS: dict[int, tuple[str, ...]] = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V3}
+# The cswap account label: cswap switches the account inside a running session, so the label described no session
+# (spec.md §Clarifications, Decision 2026-12-20).
+_SCHEMA_V4 = ("ALTER TABLE sessions DROP COLUMN account",)
+
+MIGRATIONS: dict[int, tuple[str, ...]] = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4}
 
 
 class StoreError(Exception):
@@ -371,7 +374,7 @@ class Store:
         return SessionRow(*row) if row else None
 
     def ensure_session(self, *, pid: int, proc_start: str, cwd: str, names: Iterable[str], at: str,
-                       title: str | None = None, account: str | None = None) -> tuple[SessionRow, bool]:
+                       title: str | None = None) -> tuple[SessionRow, bool]:
         """The session of process (pid, proc_start), created idle under the first free name; (row, created)."""
         with self._writing() as conn:
             known = self._session_where(conn, "pid = ? AND proc_start = ?", (pid, proc_start))
@@ -383,9 +386,9 @@ class Store:
             if name is None:
                 raise StoreError("every candidate name is taken")
             cur = conn.execute(
-                "INSERT OR IGNORE INTO sessions (pid, proc_start, name, title, cwd, account, state, state_since, "
-                "last_activity) VALUES (?, ?, ?, ?, ?, ?, 'idle', ?, ?)",
-                (pid, proc_start, name, title, cwd, account, at, at))
+                "INSERT OR IGNORE INTO sessions (pid, proc_start, name, title, cwd, state, state_since, "
+                "last_activity) VALUES (?, ?, ?, ?, ?, 'idle', ?, ?)",
+                (pid, proc_start, name, title, cwd, at, at))
             row = self._session_where(conn, "pid = ? AND proc_start = ?", (pid, proc_start))
             if row is None:
                 raise StoreError(f"session {pid} was neither inserted nor found")

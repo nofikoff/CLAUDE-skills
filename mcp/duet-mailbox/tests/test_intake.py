@@ -245,7 +245,7 @@ class ObserveCase(unittest.IsolatedAsyncioTestCase):
                       fields=None, **extra):
         request = {"op": "observe", "v": PROTOCOL_VERSION, "pid": pid, "proc_start": START,
                    "session_id": session_id, "cwd": "/Users/x/proj", "at": when or utc_now(),
-                   "cc_version": "2.1.352", "account": None, "event": event, "title": None, "text": text,
+                   "cc_version": "2.1.352", "event": event, "title": None, "text": text,
                    "detail": detail or {}, "uid": uuid.uuid4().hex if uid == "new" else uid}
         request.update(extra)
         request.update(fields or {})
@@ -653,7 +653,7 @@ class DeliveryCase(ObserveCase):
 
     def common(self, op, *, pid=4242, when=None, session_id="conv-1"):
         return {"op": op, "v": PROTOCOL_VERSION, "pid": pid, "proc_start": START, "session_id": session_id,
-                "cwd": "/Users/x/proj", "at": when or utc_now(), "cc_version": "2.1.352", "account": None}
+                "cwd": "/Users/x/proj", "at": when or utc_now(), "cc_version": "2.1.352"}
 
     async def deliver(self, result="ответ", *, active=False, when=None, uid="new", pid=4242, fields=None):
         request = dict(self.common("deliver", pid=pid, when=when), event="Stop", title=None, detail={},
@@ -1170,6 +1170,29 @@ class WaitTest(DeliveryCase):
         answer, _ = await self.open_wait(when=at(3))
         self.assertEqual(await asyncio.wait_for(answer, 5),
                          {"messages": [{"id": message, "text": "уйдёт обратно"}]})
+
+    async def test_the_account_field_of_an_older_hook_is_ignored_on_every_op(self):
+        # Hooks and waiters started before the field was dropped keep sending it for up to a day, in any form.
+        for value in ("work", 5):
+            with self.subTest(value=value):
+                self.assertEqual(await self.observe("SessionStart", when=at(1), account=value), {"ok": True})
+                self.assertEqual(await self.observe("UserPromptSubmit", when=at(2), text="ход", account=value),
+                                 {"ok": True})
+                self.assertEqual(await self.deliver("ответ", when=at(3), fields={"account": value}),
+                                 {"messages": []})
+                reader, writer = await asyncio.open_unix_connection(str(self.tmp / "hook.sock"))
+                self.addAsyncCleanup(self.closed, writer)
+                writer.write(json.dumps(dict(self.common("wait", when=at(4)), account=value)).encode() + b"\n")
+                await writer.drain()
+                await self.waiting()
+                await self.delivery.settle()
+                self.assertNotIn("account", {row[1] for row in self.rows("PRAGMA table_info(sessions)")})
+
+    @staticmethod
+    async def closed(writer):
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
 
     async def test_a_finished_session_cancels_a_late_waiter(self):
         await self.observe("SessionStart", when=at(1))

@@ -33,7 +33,7 @@ DETAIL_FIELDS = ("source", "reason", "notification_type")
 SPOOL_ON = ("write_failed", "internal")
 # One origin frame for both paths into the session (FR-008, research.md R4).
 FRAME = "Сообщение автора через Duet:"
-WAIT_FIELDS = ("v", "pid", "proc_start", "session_id", "cwd", "at", "cc_version", "account")
+WAIT_FIELDS = ("v", "pid", "proc_start", "session_id", "cwd", "at", "cc_version")
 # Below the `timeout: 86400` of the registration, so the waiter leaves on its own (contracts/hook-socket.md §wait).
 WAIT_DEADLINE = 86000.0
 RECONNECT_SECONDS = 10.0
@@ -126,12 +126,6 @@ def identity(environ, protocol):
     return pid, start
 
 
-def account(environ):
-    """Label of the cswap profile: `cswap run` sets CLAUDE_CONFIG_DIR; cswap itself costs ~0.25 s a call."""
-    value = environ.get("CLAUDE_CONFIG_DIR", "").rstrip("/")
-    return os.path.basename(value) or None
-
-
 def session_title(hook_input, environ, pid):
     """The input's `session_title`, else the name Claude Code keeps in `<config dir>/sessions/<pid>.json`.
 
@@ -178,7 +172,6 @@ def observe_request(hook_input, environ, pid, start, version, protocol):
         "cwd": hook_input.get("cwd") or os.getcwd(),
         "at": protocol.utc_now(),
         "cc_version": hook_input.get("version"),
-        "account": account(environ),
         "event": hook_input.get("hook_event_name"),
         "title": session_title(hook_input, environ, pid),
         "text": text,

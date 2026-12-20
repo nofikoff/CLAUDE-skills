@@ -35,10 +35,10 @@ def name_candidates(cwd: str, pid: int, proc_start: str) -> Iterator[str]:
     yield f"{base}-{digest}"
 
 
-def ensure_session(store: Store, *, pid: int, proc_start: str, cwd: str, at: str, title: str | None = None,
-                   account: str | None = None) -> tuple[SessionRow, bool]:
+def ensure_session(store: Store, *, pid: int, proc_start: str, cwd: str, at: str,
+                   title: str | None = None) -> tuple[SessionRow, bool]:
     proc_start = " ".join(proc_start.split())
-    return store.ensure_session(pid=pid, proc_start=proc_start, cwd=cwd, at=at, title=title, account=account,
+    return store.ensure_session(pid=pid, proc_start=proc_start, cwd=cwd, at=at, title=title,
                                 names=name_candidates(cwd, pid, proc_start))
 
 

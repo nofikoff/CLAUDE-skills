@@ -270,8 +270,9 @@ class RequestTest(HookCase):
         self.assertEqual(request["session_id"], "conv-1")
         self.assertEqual(request["cwd"], "/Users/x/proj")
         self.assertEqual(request["cc_version"], "2.1.352")
-        self.assertEqual(request["account"], "work")
         self.assertRegex(request["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+00:00$")
+        # cswap switches accounts inside a running session, so the config directory describes no session.
+        self.assertNotIn("account", request)
 
     def test_each_event_carries_its_own_uid(self):
         box = self.mailbox()
@@ -282,11 +283,10 @@ class RequestTest(HookCase):
             self.assertRegex(request["uid"], r"^[0-9a-f]{32}$")
         self.assertNotEqual(first["uid"], second["uid"])
 
-    def test_absent_account_and_version_are_null(self):
+    def test_absent_version_is_null(self):
         payload = prompt()
         del payload["version"]
         request = self.observe(payload)
-        self.assertIsNone(request["account"])
         self.assertIsNone(request["cc_version"])
 
     def test_prompt(self):
@@ -640,6 +640,7 @@ class WaitTest(HookCase):
         self.assertEqual((request["op"], request["v"], request["pid"], request["proc_start"], request["session_id"]),
                          ("wait", PROTOCOL_VERSION, ME, MY_START, "conv-1"))
         self.assertRegex(request["at"], r"^\d{4}-\d\d-\d\dT")
+        self.assertNotIn("account", request)
 
     def test_superseded_and_cancel_end_the_wait_quietly(self):
         for answer in ({"superseded": True}, {"cancel": True}):

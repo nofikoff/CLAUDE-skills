@@ -28,7 +28,7 @@ def at(minute: int) -> str:
 def line(event, minute, text=None, *, uid="new", pid=PID, **extra):
     request = {"op": "observe", "v": PROTOCOL_VERSION, "uid": uuid.uuid4().hex if uid == "new" else uid,
                "pid": pid, "proc_start": START, "session_id": "conv-1", "cwd": "/Users/x/proj", "at": at(minute),
-               "cc_version": "2.1.352", "account": None, "event": event, "title": None, "text": text, "detail": {}}
+               "cc_version": "2.1.352", "event": event, "title": None, "text": text, "detail": {}}
     request.update(extra)
     return request
 

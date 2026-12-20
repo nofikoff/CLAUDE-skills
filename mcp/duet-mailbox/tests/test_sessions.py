@@ -48,7 +48,7 @@ class SessionCase(unittest.TestCase):
         observer = Observer(self.store, Redactor(None, config=self.tmp / "gitleaks.toml", secrets_top=None))
         asyncio.run(observer.record(HookEvent(
             pid=pid, proc_start=proc_start, event=event, cwd="/Users/x/proj", at=at, uid=None, conversation=None,
-            cc_version=None, account=None, title=None, text=None, detail=detail or {})))
+            cc_version=None, title=None, text=None, detail=detail or {})))
 
 
 class NameTest(SessionCase):
@@ -104,9 +104,9 @@ class IdentityTest(SessionCase):
         self.assertEqual(sum(created for _, created in results), 1)
 
     def test_a_new_session_starts_idle_with_its_fields(self):
-        session, _ = self.ensure(title="Импорт", account="work")
+        session, _ = self.ensure(title="Импорт")
         self.assertEqual((session.state, session.state_since, session.last_activity), ("idle", AT, AT))
-        self.assertEqual((session.title, session.account, session.cwd), ("Импорт", "work", "/Users/x/proj"))
+        self.assertEqual((session.title, session.cwd), ("Импорт", "/Users/x/proj"))
 
 
 class TransitionTableTest(unittest.TestCase):
