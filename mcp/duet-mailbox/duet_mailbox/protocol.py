@@ -14,9 +14,10 @@ from typing import Optional
 MAX_TEXT_BYTES = 64 * 1024
 SPOOL_ROTATE_BYTES = 512 * 1024
 # Absolute path and the C locale: a session started from an IDE runs hooks with a cut-down PATH (FR-012), and
-# `lstart` is printed in the locale's language.
+# `lstart` is printed in the locale's language. TZ=UTC because `lstart` is local time with no offset: a change of
+# the system zone must not give a live process another start time, and with it another session.
 PS = "/bin/ps"
-PS_ENV = {"LC_ALL": "C"}
+PS_ENV = {"LC_ALL": "C", "TZ": "UTC"}
 PS_TIMEOUT = 2.0
 
 
@@ -83,10 +84,21 @@ def utc_now() -> str:
 
 
 def clip_text(text: str, limit: int = MAX_TEXT_BYTES) -> str:
-    """`text` within `limit` UTF-8 bytes marker included, cut on a character boundary (FR-032)."""
+    """`text` within `limit` UTF-8 bytes marker included, cut between words (FR-032, FR-010).
+
+    The hook cuts before the mailbox redacts, and a rule or an exact value cannot match half a secret. So the word
+    the limit falls inside goes whole, and a text with no whitespace in its head keeps none of it.
+    """
     data = text.encode("utf-8", "replace")  # a lone surrogate from a JSON escape has no UTF-8 form
     if len(data) <= limit:
         return data.decode("utf-8")
     marker = f"\n[усечено: исходно {math.ceil(len(data) / 1024)} КБ]"
-    room = limit - len(marker.encode("utf-8"))
-    return data[:room].decode("utf-8", "ignore") + marker
+    room = max(limit - len(marker.encode("utf-8")), 0)
+    head = data[:room].decode("utf-8", "ignore")
+    # A cut inside a multi-byte character leaves the word incomplete, whatever follows the dropped bytes.
+    inside_character = data[room] & 0xC0 == 0x80
+    following = "" if inside_character else data[room:room + 4].decode("utf-8", "ignore")[:1]
+    if not (head[-1:].isspace() or following.isspace()):
+        last_word = re.search(r"\s\S*\Z", head)
+        head = head[:last_word.start()] if last_word else ""
+    return head + marker

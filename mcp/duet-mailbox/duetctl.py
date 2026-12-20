@@ -155,7 +155,7 @@ def tunnel_id(credentials: Path) -> str:
 
 
 def tunnel_yaml(tunnel: str, credentials: str, host: str, port: int) -> str:
-    # The UUID, not the name: resolving a name needs cert.pem, which the setup deletes (tasks.md T023).
+    # The UUID, not the name: resolving a name needs cert.pem, which the setup deletes.
     # JSON strings are valid YAML scalars, so no value needs escaping rules of its own.
     quote = json.dumps
     return "\n".join([

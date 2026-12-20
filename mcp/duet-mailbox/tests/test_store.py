@@ -1,6 +1,7 @@
-"""Journal store of the Duet mailbox (tasks.md T003, data-model.md)."""
+"""Journal store of the Duet mailbox (data-model.md)."""
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import sys
@@ -13,10 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from duet_mailbox import store as store_module  # noqa: E402
 from duet_mailbox.protocol import MAX_TEXT_BYTES  # noqa: E402
-from duet_mailbox.store import Store, StoreError, StoreWriteError  # noqa: E402
+from duet_mailbox.store import Observation, Store, StoreError, StoreWriteError  # noqa: E402
 
-TABLES = {"sessions", "conversations", "events", "events_fts", "messages", "waiters", "access_log", "cursor",
-          "meta"}
+TABLES = {"sessions", "conversations", "events", "events_fts", "messages", "access_log", "cursor", "meta"}
 
 
 def add_session(path: Path, pid: int = 101, name: str = "proj-abc") -> int:
@@ -54,7 +54,23 @@ class SchemaTest(StoreCase):
         store = self.open()
         names = {row[0] for row in self.raw().execute("SELECT name FROM sqlite_master WHERE type IN ('table')")}
         self.assertTrue(TABLES <= names, TABLES - names)
-        self.assertEqual(store.schema_version(), 2)
+        self.assertEqual(store.schema_version(), 3)
+
+    def test_the_waiters_table_of_schema_v1_is_dropped_by_v3(self):
+        conn = sqlite3.connect(str(self.path))
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        for version in (1, 2):
+            for statement in store_module.MIGRATIONS[version]:
+                conn.execute(statement)
+        conn.execute("INSERT INTO meta VALUES ('schema_version', '2')")
+        conn.commit()
+        conn.close()
+        self.assertIn("waiters", self.tables())
+        self.open()
+        self.assertNotIn("waiters", self.tables())
+
+    def tables(self):
+        return {row[0] for row in self.raw().execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
     def test_columns_named_by_the_data_model(self):
         self.open()
@@ -93,16 +109,16 @@ class SchemaTest(StoreCase):
         conn.commit()
         conn.close()
         store = self.open()
-        self.assertEqual(store.schema_version(), 2)
+        self.assertEqual(store.schema_version(), 3)
         row = self.raw().execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-        self.assertEqual(row[0], "2")
+        self.assertEqual(row[0], "3")
 
     def test_reopening_keeps_the_journal(self):
         store = self.open()
         notice = store.add_notice("первая")
         store.close()
         reopened = self.open()
-        self.assertEqual(reopened.schema_version(), 2)
+        self.assertEqual(reopened.schema_version(), 3)
         self.assertEqual(self.raw().execute("SELECT id, text FROM events").fetchall(), [(notice, "первая")])
 
     def test_a_newer_schema_is_refused_and_left_in_place(self):
@@ -171,14 +187,15 @@ class TruncationTest(StoreCase):
         text = "a" * MAX_TEXT_BYTES
         self.assertEqual(self.stored(store, text), text)
 
-    def test_longer_text_is_cut_on_a_character_boundary_with_a_marker(self):
+    def test_longer_text_is_cut_between_words_with_a_marker(self):
         store = self.open()
-        text = "ж" * 35000  # 70000 bytes; the 41-byte marker leaves an odd room, inside a two-byte character
+        text = "жжж " * 10000  # 70000 bytes; the 41-byte marker leaves a room that ends inside a character
         stored = self.stored(store, text)
         self.assertLessEqual(len(stored.encode("utf-8")), MAX_TEXT_BYTES)
         self.assertTrue(stored.endswith("[усечено: исходно 69 КБ]"), stored[-40:])
         body = stored[:stored.rindex("\n[усечено")]
         self.assertTrue(text.startswith(body))
+        self.assertEqual(body.split()[-1], "жжж")  # a whole word, never half of one
         self.assertNotIn("\ufffd", stored)
         self.assertGreater(len(body.encode("utf-8")), MAX_TEXT_BYTES - 64)
 
@@ -196,7 +213,7 @@ class CorruptDatabaseTest(StoreCase):
         wal = self.tmp / "mailbox.db-wal"
         self.assertFalse(wal.exists() and b"stale wal" in wal.read_bytes())
         self.assertEqual(store.replaced, self.tmp / main[0])
-        self.assertEqual(store.schema_version(), 2)
+        self.assertEqual(store.schema_version(), 3)
         rows = self.raw().execute("SELECT session, kind, text FROM events ORDER BY id").fetchall()
         self.assertEqual(len(rows), 1)
         self.assertIsNone(rows[0][0])
@@ -249,7 +266,7 @@ class WriteErrorTest(StoreCase):
 
 
 class RedactedTextTest(StoreCase):
-    """Raw Duet text lives in `messages.text` only while the message is queued (FR-010, tasks.md T041)."""
+    """Raw Duet text lives in `messages.text` only while the message is queued (FR-010)."""
 
     AT = "2026-12-18T21:00:00.000+00:00"
 
@@ -324,6 +341,51 @@ class RedactedTextTest(StoreCase):
                          [(message, self.session, "чистый текст")])
         self.assertEqual(self.store.take_undelivered(session=None, at=self.AT), [])
 
+    def in_files(self, needle: str) -> dict:
+        """Which database files hold `needle` as bytes."""
+        found = {}
+        for suffix in ("", "-wal"):
+            path = self.path.with_name(self.path.name + suffix)
+            found[suffix or "db"] = path.exists() and needle.encode("utf-8") in path.read_bytes()
+        return found
+
+    def test_set_redacted_counts_the_rows_it_cut(self):
+        first, second = self.queue("раз"), self.queue("два")
+        self.store.claim(self.session, by="stop", at=self.AT)
+        self.assertEqual(self.store.set_redacted([(first, "a"), (second, "b")]), 2)
+        self.assertEqual(self.store.set_redacted([(first, "again"), (999, "none")]), 0)
+
+    def test_the_cut_text_is_in_no_database_file_once_the_wal_is_checkpointed(self):
+        needle = "сырой-" + secrets.token_hex(12)
+        message = self.queue(f"ключ {needle}")
+        self.store.claim(self.session, by="stop", at=self.AT)
+        self.assertEqual(self.store.set_redacted([(message, "ключ [секрет вырезан]")]), 1)
+        self.assertTrue(self.in_files(needle)["-wal"], "the WAL is where the text outlives the UPDATE")
+        self.store.checkpoint()
+        self.assertEqual(self.in_files(needle), {"db": False, "-wal": False})
+        self.assertEqual(self.path.with_name("mailbox.db-wal").stat().st_size, 0)
+
+    def test_the_text_a_journal_write_replaces_is_gone_too(self):
+        needle = "сырой-" + secrets.token_hex(12)
+        message = self.queue(f"ключ {needle}")
+        self.store.claim(self.session, by="stop", at=self.AT)
+        self.store.add_from_duet(self.session, at=self.AT, conversation=None, messages=[(message, "ключ [вырезан]")])
+        self.store.checkpoint()
+        self.assertEqual(self.in_files(needle), {"db": False, "-wal": False})
+
+    def test_a_row_the_retention_pass_deletes_is_zeroed_in_the_file(self):
+        needle = "сырой-" + secrets.token_hex(12)
+        conn = self.raw()
+        conn.execute("UPDATE sessions SET state = 'ended'")  # the purge deletes messages of any session
+        conn.execute("INSERT INTO messages (session, text, created_at, status) VALUES (?, ?, ?, 'delivered')",
+                     (self.session, f"ключ {needle}", "2026-01-01T00:00:00.000+00:00"))
+        conn.commit()
+        self.store.checkpoint()
+        self.assertTrue(self.in_files(needle)["db"], "the text is in the file before the pass")
+        self.store.purge(now=datetime(2026, 12, 18, tzinfo=timezone.utc))
+        self.store.checkpoint()
+        self.assertEqual(self.in_files(needle), {"db": False, "-wal": False})
+
     def test_messages_of_a_database_before_the_column_are_pending_after_the_migration(self):
         conn = sqlite3.connect(str(self.path.with_name("old.db")))
         conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -338,12 +400,44 @@ class RedactedTextTest(StoreCase):
         conn.close()
         old = Store.open(self.path.with_name("old.db"))
         self.addCleanup(old.close)
-        self.assertEqual(old.schema_version(), 2)
+        self.assertEqual(old.schema_version(), 3)
         self.assertEqual(old.unredacted(), [(1, "старый сырой")])
 
 
+class TurnBoundaryTest(StoreCase):
+    """The latest prompt or end of a conversation: a waiter older than it belongs to a turn that is over."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = self.open()
+        self.session = add_session(self.path)
+
+    def moment(self, minute):
+        return f"2026-12-18T21:{minute:02d}:00.000+00:00"
+
+    def test_none_while_the_session_has_had_neither(self):
+        self.store.add_event(session=self.session, kind="result", text="ответ", at=self.moment(5))
+        self.assertIsNone(self.store.last_turn_boundary(self.session))
+
+    def test_the_latest_prompt_counts_whatever_the_order_of_writing(self):
+        self.store.add_event(session=self.session, kind="prompt", text="поздний", at=self.moment(9))
+        self.store.add_event(session=self.session, kind="prompt", text="ранний", at=self.moment(3))
+        self.assertEqual(self.store.last_turn_boundary(self.session), self.moment(9))
+
+    def test_the_end_of_a_conversation_counts_when_it_is_later(self):
+        self.store.add_event(session=self.session, kind="prompt", text="запрос", at=self.moment(3))
+        self.store.observe(Observation(session=self.session, at=self.moment(7), conversation="conv-1",
+                                       end_conversation=True))
+        self.assertEqual(self.store.last_turn_boundary(self.session), self.moment(7))
+
+    def test_another_session_does_not_count(self):
+        other = add_session(self.path, pid=202, name="proj-other")
+        self.store.add_event(session=other, kind="prompt", text="чужой", at=self.moment(9))
+        self.assertIsNone(self.store.last_turn_boundary(self.session))
+
+
 class PurgeTest(StoreCase):
-    """30-day retention (tasks.md T019, FR-011, FR-029, SC-007, data-model.md §Retention)."""
+    """30-day retention (FR-011, FR-029, SC-007, data-model.md §Retention)."""
 
     NOW = datetime(2026, 12, 18, 21, 0, tzinfo=timezone.utc)
 

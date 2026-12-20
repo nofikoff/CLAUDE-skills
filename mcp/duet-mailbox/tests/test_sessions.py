@@ -1,4 +1,4 @@
-"""Session identity, names, states and liveness (tasks.md T006, data-model.md §sessions, §State transitions)."""
+"""Session identity, names, states and liveness (data-model.md §sessions, §State transitions)."""
 import asyncio
 import hashlib
 import os

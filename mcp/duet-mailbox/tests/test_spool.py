@@ -1,4 +1,4 @@
-"""Spool intake (tasks.md T032, data-model.md §Spool, FR-013): events the hook kept while the mailbox was down."""
+"""Spool intake (data-model.md §Spool, FR-013): events the hook kept while the mailbox was down."""
 import asyncio
 import json
 import shutil
@@ -200,6 +200,57 @@ class ContentTest(SpoolCase):
         self.write(".jsonl", line("UserPromptSubmit", 1, "целое"), raw=b'{"op": "observe", "v": 1, "pid"')
         self.assertEqual(await self.spool.take(), 1)
         self.assertIn("не разобрано отложенных событий: 1", self.journal()[-1][1])
+
+
+class FailingLineTest(SpoolCase):
+    """An observer that raises on one line (a bug of the mailbox, not of the line) must not hold its session."""
+
+    def raising_on(self, secret_text):
+        async def observe(request):
+            if request["text"] == secret_text:
+                raise RuntimeError(f"cannot take {secret_text}")
+            return await self.observer(request)
+
+        self.spool.observe = observe
+
+    async def test_the_line_is_counted_as_malformed_and_the_rest_is_taken(self):
+        self.write(".jsonl", line("UserPromptSubmit", 1, "первое"), line("Stop", 2, "ломает наблюдателя"),
+                   line("UserPromptSubmit", 3, "третье"))
+        self.raising_on("ломает наблюдателя")
+        with self.assertLogs("duet_mailbox.spool", level="WARNING") as logged:
+            self.assertEqual(await self.spool.take(), 2)
+        texts = [row[1] for row in self.journal()]
+        self.assertEqual(texts[:2], ["первое", "третье"])
+        self.assertIn("не разобрано отложенных событий: 1", texts[2])
+        self.assertNotIn("ломает наблюдателя", texts[2])
+        self.assertIn("RuntimeError", logged.output[0])
+        self.assertNotIn("ломает наблюдателя", logged.output[0])  # the class only: a message may quote the line
+        self.assertEqual(self.files(), [])
+
+    async def test_later_files_of_the_session_are_not_held_back(self):
+        self.write(".1", line("UserPromptSubmit", 1, "старое"), line("Stop", 2, "ломает наблюдателя"))
+        self.write(".jsonl", line("UserPromptSubmit", 3, "новое"))
+        self.raising_on("ломает наблюдателя")
+        with self.assertLogs("duet_mailbox.spool", level="WARNING"):
+            self.assertEqual(await self.spool.take(), 2)
+        texts = [row[1] for row in self.journal()]
+        self.assertEqual(texts[0], "старое")
+        self.assertEqual(texts[-1], "новое")
+        self.assertEqual(self.files(), [])
+
+    async def test_a_write_error_still_keeps_the_whole_file(self):
+        self.write(".jsonl", line("UserPromptSubmit", 1, "первое"), line("Stop", 2, "второе"))
+
+        async def disk_full(request):
+            if request["text"] == "второе":
+                raise StoreWriteError("database or disk is full")
+            return await self.observer(request)
+
+        self.spool.observe = disk_full
+        with self.assertLogs("duet_mailbox.spool", level="WARNING"):
+            await self.spool.take()
+        self.assertEqual(len(self.files()), 1)
+        self.assertIn(".taking-", self.files()[0])
 
 
 if __name__ == "__main__":

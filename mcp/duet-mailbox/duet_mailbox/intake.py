@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import dataclasses
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -36,6 +37,8 @@ READ_TIMEOUT = 5.0
 PROBE_TIMEOUT = 0.3
 # Messages one scrub pass takes through the filter at once: each text is a gitleaks process.
 SCRUB_BATCH = 20
+# Sessions whose last title the observer remembers.
+TITLE_CACHE = 256
 
 
 class IntakeError(Exception):
@@ -260,7 +263,7 @@ _CANCELLING = ("UserPromptSubmit", "SessionEnd")
 
 
 class Observer:
-    """The `observe` handler: one hook event becomes journal rows and a session state (tasks.md T014).
+    """The `observe` handler: one hook event becomes journal rows and a session state.
 
     The answer comes after redaction and the write; a hook that gave up at 300 ms has spooled the same event,
     and its uid makes the second copy a no-op. Redaction runs as a subprocess and the write in a thread, so
@@ -271,6 +274,9 @@ class Observer:
                  idle: Callable[[int], None] | None = None, stranded: Callable[[], None] | None = None):
         self.store = store
         self.redactor = redactor
+        # (pid, proc_start) -> (digest of the title as sent, the title filtered): the hook sends the title with
+        # every event and it rarely changes. A digest, so the cache never holds a raw title that carried a secret.
+        self._titles: dict[tuple[int, str], tuple[bytes, str]] = {}
         # (session, at): a prompt or an end of the conversation at `at` ends the waiter started before it.
         self.cancel = cancel
         # (session): the session has just become idle, so its queue may go to its waiter.
@@ -297,15 +303,35 @@ class Observer:
         await self.record(parse_event(request))
         return {"ok": True}
 
+    async def _title(self, event: HookEvent) -> str | None:
+        """The title as it may be written; a repeat of the session's last title costs no gitleaks run.
+
+        A title whose redaction failed is dropped rather than shown as the marker, and is not remembered: the
+        next event tries again.
+        """
+        if not event.title:
+            return None
+        key = (event.pid, event.proc_start)
+        digest = hashlib.sha256(event.title.encode("utf-8", "replace")).digest()
+        known = self._titles.get(key)
+        if known is not None and known[0] == digest:
+            return known[1]
+        clean = await redacted(self.redactor, event.title, failed=None)
+        if clean is not None:
+            self._titles.pop(key, None)
+            self._titles[key] = (digest, clean)
+            if len(self._titles) > TITLE_CACHE:
+                del self._titles[next(iter(self._titles))]  # the session least recently given a new title
+        return clean
+
     async def record(self, event: HookEvent, *, continued: Claim | None = None) -> None:
         """`continued`: the batch this Stop's deliver claimed; the turn then goes on instead of ending, and the
         result answers what was awaited before the claim (data-model.md, `sessions.awaiting_reply`)."""
         if event.uid is not None and await asyncio.to_thread(self.store.has_event, event.uid):
             return  # the spool copy of an event the socket already delivered
         kind, prefix = self._row(event.event, event.detail, event.cc_version)
-        # A title whose redaction failed is dropped rather than shown as the marker.
         body, clean_title = await asyncio.gather(redacted(self.redactor, event.text if kind else None),
-                                                 redacted(self.redactor, event.title, failed=None))
+                                                 self._title(event))
         if prefix is not None:
             body = f"{prefix}: {body}" if body else prefix
         session, _ = await asyncio.to_thread(sessions.ensure_session, self.store, pid=event.pid,
@@ -354,12 +380,12 @@ def _batch(claim: Claim) -> dict[str, Any]:
 
 
 class Delivery:
-    """`deliver` and `wait` (tasks.md T029, contracts/hook-socket.md): Duet messages reach a session at the end of
-    its turn or wake it when idle, each at most once (FR-008).
+    """`deliver` and `wait` (contracts/hook-socket.md): Duet messages reach a session at the end of its turn or
+    wake it when idle, each at most once (FR-008).
 
-    Waiters live in memory, one per session (FR-024); the `waiters` table keeps their generation. One lock orders
-    a waiter's start, its cancel and a claim for it, so a batch claimed for a waiter goes to that waiter. Writes
-    that follow an answer (the Stop's result, the `from_duet` rows) run as tasks that `close()` waits for.
+    Waiters live in memory, one per session (FR-024); of two the later `at` stays. One lock orders a waiter's
+    start, its cancel and a claim for it, so a batch claimed for a waiter goes to that waiter. Writes that follow
+    an answer (the Stop's result, the `from_duet` rows) run as tasks that `close()` waits for.
 
     The queue table holds a message's text as sent only while it is queued and, after the claim, until the filtered
     text is written: with the `from_duet` row for a delivered message, by `scrub` for the rest (FR-010).
@@ -404,7 +430,12 @@ class Delivery:
                 await self._journal(session, claim, event.conversation, await texts)
 
     async def wait(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Held until the session's queue goes to it, a newer waiter replaces it, or a prompt or an end cancels it."""
+        """Held until the session's queue goes to it, a newer waiter replaces it, or a prompt or an end cancels it.
+
+        The hook repeats a `wait` with its original `at` after every reconnect, so the order of arrival says
+        nothing about which turn a waiter belongs to; `at` does. A waiter older than the one held, or than the
+        session's last prompt or end, is a leftover of an earlier turn and is not registered.
+        """
         pid = _field(request, "pid", int)
         proc_start = _field(request, "proc_start", str)
         cwd = _field(request, "cwd", str)
@@ -417,8 +448,13 @@ class Delivery:
             return {"cancel": True}
         waiter = _Waiter(at, conversation, self._loop.create_future())
         async with self._lock:
-            await asyncio.to_thread(self.store.start_waiter, session.id, at=utc_now())
             previous = self._waiters.get(session.id)
+            if previous is not None and previous.at > at:
+                return {"superseded": True}
+            # Read under the lock: a prompt recorded after this read finds the waiter registered and cancels it.
+            boundary = await asyncio.to_thread(self.store.last_turn_boundary, session.id)
+            if boundary is not None and at < boundary:
+                return {"cancel": True}
             self._waiters[session.id] = waiter
         if previous is not None:
             previous.answer({"superseded": True})
@@ -478,6 +514,8 @@ class Delivery:
                        messages: list[tuple[int, str]]) -> None:
         await asyncio.to_thread(self.store.add_from_duet, session, at=claim.at, conversation=conversation,
                                 messages=messages)
+        if messages:  # the queue rows have just lost the text as sent: the WAL still holds it
+            await asyncio.to_thread(self.store.checkpoint)
 
     def scrub_soon(self) -> None:
         """Start a `scrub` pass; any thread may call it (the liveness check runs in a worker)."""
@@ -495,10 +533,15 @@ class Delivery:
         came (the mailbox stopped between the claim and it), and the messages of a database from before the column.
         """
         async with self._scrubbing:
-            while pending := await asyncio.to_thread(self.store.unredacted, SCRUB_BATCH):
-                texts = await asyncio.gather(*(self._clean(text) for _, text in pending))
-                await asyncio.to_thread(self.store.set_redacted,
-                                        [(message, text) for (message, _), text in zip(pending, texts)])
+            cut = 0
+            try:
+                while pending := await asyncio.to_thread(self.store.unredacted, SCRUB_BATCH):
+                    texts = await asyncio.gather(*(self._clean(text) for _, text in pending))
+                    cut += await asyncio.to_thread(self.store.set_redacted,
+                                                   [(message, text) for (message, _), text in zip(pending, texts)])
+            finally:
+                if cut:  # the text as sent stays in the WAL after the UPDATE that replaced it
+                    await asyncio.to_thread(self.store.checkpoint)
 
     def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
         task = self._loop.create_task(coro)

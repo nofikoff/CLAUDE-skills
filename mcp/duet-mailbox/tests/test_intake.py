@@ -1,6 +1,6 @@
-"""Hook socket of the Duet mailbox (tasks.md T007, contracts/hook-socket.md): framing, versions, errors.
+"""Hook socket of the Duet mailbox (contracts/hook-socket.md): framing, versions, errors.
 
-`observe` (T012), `deliver` (T024) and `wait` (T025) run against a real store and the real gitleaks.
+`observe`, `deliver` and `wait` run against a real store and the real gitleaks.
 """
 import asyncio
 import contextlib
@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from duet_mailbox import PROTOCOL_VERSION  # noqa: E402
-from duet_mailbox.intake import Delivery, Intake, IntakeError, Observer  # noqa: E402
+from duet_mailbox.intake import TITLE_CACHE, Delivery, Intake, IntakeError, Observer, parse_event  # noqa: E402
 from duet_mailbox.protocol import utc_now  # noqa: E402
 from duet_mailbox.redact import NOT_RECORDED, Redactor  # noqa: E402
 from duet_mailbox.store import Store, StoreWriteError  # noqa: E402
@@ -403,7 +403,7 @@ class ObserveTest(ObserveCase):
         self.assertEqual(self.rows("SELECT title FROM sessions"), [("Импорт и выгрузка",)])
 
     async def test_a_late_event_fills_an_empty_title_but_never_replaces_a_set_one(self):
-        # T042: the hook reads a generated name from the session file, so a spooled event carries the name of its
+        # The hook reads a generated name from the session file, so a spooled event carries the name of its
         # own time; the one that arrives after a newer state may fill the gap and nothing more.
         await self.observe("SessionStart", when=at(1))
         await self.observe("UserPromptSubmit", when=at(2), text="x")
@@ -521,6 +521,58 @@ class RedactionTest(ObserveCase):
         await self.observe("UserPromptSubmit", text="x", title=f"сессия {token}")
         self.assertNotIn(token, self.rows("SELECT title FROM sessions")[0][0])
 
+    def count_filter_calls(self):
+        calls = []
+        real = self.redactor.redact
+
+        async def counting(text):
+            calls.append(text)
+            return await real(text)
+
+        self.redactor.redact = counting
+        return calls
+
+    async def test_a_title_that_has_not_changed_is_not_filtered_again(self):
+        calls = self.count_filter_calls()
+        for minute, event in ((1, "SessionStart"), (2, "UserPromptSubmit"), (3, "Stop")):
+            await self.observe(event, when=at(minute), text="текст" if event != "SessionStart" else None,
+                               title="Импорт заказов")
+        self.assertEqual(calls.count("Импорт заказов"), 1)
+        self.assertEqual(self.rows("SELECT title FROM sessions"), [("Импорт заказов",)])
+
+    async def test_a_changed_title_is_filtered_and_written(self):
+        calls = self.count_filter_calls()
+        await self.observe("UserPromptSubmit", when=at(1), text="x", title="Первое имя")
+        await self.observe("Stop", when=at(2), text="y", title="Второе имя")
+        self.assertEqual((calls.count("Первое имя"), calls.count("Второе имя")), (1, 1))
+        self.assertEqual(self.rows("SELECT title FROM sessions"), [("Второе имя",)])
+
+    async def test_the_title_of_another_session_is_filtered_on_its_own(self):
+        calls = self.count_filter_calls()
+        await self.observe("UserPromptSubmit", pid=1, when=at(1), text="x", title="Общее имя")
+        await self.observe("UserPromptSubmit", pid=2, when=at(1), text="x", title="Общее имя")
+        self.assertEqual(calls.count("Общее имя"), 2)
+
+    async def test_a_remembered_title_that_carried_a_secret_stays_cut(self):
+        token = random_token()
+        title = f"сессия {token}"
+        calls = self.count_filter_calls()
+        await self.observe("UserPromptSubmit", when=at(1), text="x", title=title)
+        await self.observe("Stop", when=at(2), text="y", title=title)
+        self.assertEqual(calls.count(title), 1)
+        self.assertEqual(self.rows("SELECT title FROM sessions"), [("сессия [секрет вырезан: github-pat]",)])
+
+    async def test_the_memory_of_titles_is_bounded(self):
+        class Plain:
+            async def redact(self, text):
+                return text
+
+        observer = Observer(self.store, Plain())
+        for pid in range(TITLE_CACHE + 5):
+            await observer.record(parse_event({"pid": pid, "proc_start": START, "event": "Stop", "cwd": "/x",
+                                               "at": at(1), "title": f"имя {pid}", "text": None}))
+        self.assertEqual(len(observer._titles), TITLE_CACHE)
+
 
 class BrokenRedactionTest(ObserveCase):
     gitleaks = "/nonexistent/gitleaks"
@@ -534,6 +586,21 @@ class BrokenRedactionTest(ObserveCase):
     async def test_an_event_without_text_needs_no_gitleaks(self):
         await self.observe("SessionStart", when=at(1))
         self.assertEqual(self.session()[2], "idle")
+
+    async def test_a_title_whose_filtering_failed_is_tried_again_by_the_next_event(self):
+        calls = []
+        real = self.redactor.redact
+
+        async def counting(text):
+            calls.append(text)
+            return await real(text)
+
+        self.redactor.redact = counting
+        with self.assertLogs("duet_mailbox.intake", level="WARNING"):
+            await self.observe("SessionStart", when=at(1), title="Имя сессии")
+            await self.observe("SessionStart", when=at(2), title="Имя сессии")
+        self.assertEqual(calls.count("Имя сессии"), 2)
+        self.assertEqual(self.rows("SELECT title FROM sessions"), [(None,)])
 
 
 class LoadTest(ObserveCase):
@@ -572,7 +639,8 @@ class DeliveryCase(ObserveCase):
 
     def handlers(self):
         self.delivery = Delivery(self.store, self.redactor)
-        self.tools = Tools(lambda: self.store, spool=self.tmp / "spool", wake=self.delivery.wake)
+        self.tools = Tools(lambda: self.store, spool=self.tmp / "spool", wake=self.delivery.wake,
+                           waiting=lambda: self.delivery.waiting)
         self.intake.register("observe", self.delivery.observer)
         self.intake.register("deliver", self.delivery.deliver)
         self.intake.register("wait", self.delivery.wait, held=True)
@@ -634,6 +702,13 @@ class DeliveryCase(ObserveCase):
 
     def journal(self):
         return self.rows("SELECT kind, text, reply_to FROM events ORDER BY id")
+
+    def assert_in_no_database_file(self, needle):
+        """The text is neither in the database nor in its WAL, where the UPDATE that cut it leaves the old page."""
+        for name in ("mailbox.db", "mailbox.db-wal"):
+            path = self.tmp / name
+            if path.exists():
+                self.assertNotIn(needle.encode("utf-8"), path.read_bytes(), name)
 
 
 class DeliverTest(DeliveryCase):
@@ -719,6 +794,14 @@ class DeliverTest(DeliveryCase):
         self.assertNotIn(token, repr(self.rows("SELECT * FROM messages")))
         self.assertEqual(self.journal()[-1], ("from_duet", text, None))
 
+    async def test_the_database_files_keep_no_secret_once_the_message_is_delivered(self):
+        await self.working()
+        token = random_token()
+        self.send(f"ключ {token}")
+        await self.deliver("ответ", when=at(3))
+        await self.delivery.settle()
+        self.assert_in_no_database_file(token)
+
     async def test_an_empty_message_is_journalled_and_leaves_the_pending_state(self):
         await self.working()
         self.send("")
@@ -769,6 +852,15 @@ class ScrubTest(DeliveryCase):
                          [(message, "ключ [секрет вырезан: github-pat]")])
         self.assertNotIn(token, json.dumps(answer, ensure_ascii=False))
         self.assertNotIn(token, repr(self.rows("SELECT * FROM messages")))
+
+    async def test_a_scrub_pass_leaves_the_text_as_sent_in_no_database_file(self):
+        await self.observe("SessionStart", when=at(1))
+        token = random_token()
+        self.send(f"ключ {token}")
+        await self.observe("SessionEnd", when=at(2), detail={"reason": "logout"})
+        await self.delivery.settle()
+        self.assertEqual(self.rows("SELECT text FROM messages"), [("ключ [секрет вырезан: github-pat]",)])
+        self.assert_in_no_database_file(token)
 
     async def test_a_message_is_not_shown_while_its_text_is_still_in_the_filter(self):
         await self.observe("SessionStart", when=at(1))
@@ -841,7 +933,65 @@ class WaitTest(DeliveryCase):
         self.assertEqual(await asyncio.wait_for(first, 5), {"superseded": True})
         await self.waiting()
         self.assertFalse(second.done())
-        self.assertEqual(self.rows("SELECT generation FROM waiters"), [(2,)])
+
+    async def test_an_older_waiter_reconnecting_does_not_displace_a_newer_one(self):
+        # The hook repeats `wait` with its original `at` after a reconnect, so the older of two turns' waiters can
+        # arrive last: the newer one keeps the session, whatever the order.
+        await self.observe("SessionStart", when=at(1))
+        newer, _ = await self.open_wait(when=at(6))
+        await self.waiting()
+        older, _ = await self.open_wait(when=at(2))
+        self.assertEqual(await asyncio.wait_for(older, 5), {"superseded": True})
+        self.assertFalse(newer.done())
+        message = self.send("для нового")["message_id"]
+        self.assertEqual(await asyncio.wait_for(newer, 5), {"messages": [{"id": message, "text": "для нового"}]})
+
+    async def test_a_waiter_of_the_same_time_replaces_the_held_one(self):
+        await self.observe("SessionStart", when=at(1))
+        first, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        second, _ = await self.open_wait(when=at(2))
+        self.assertEqual(await asyncio.wait_for(first, 5), {"superseded": True})
+        self.assertFalse(second.done())
+
+    async def test_a_waiter_older_than_the_last_prompt_is_refused_and_not_kept(self):
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("UserPromptSubmit", when=at(5), text="ход")
+        stale, _ = await self.open_wait(when=at(3))
+        self.assertEqual(await asyncio.wait_for(stale, 5), {"cancel": True})
+        self.assertEqual(self.delivery.waiting, frozenset())
+        message = self.send("не ему")["message_id"]
+        await self.delivery.settle()
+        self.assertEqual(self.messages(), [(message, "queued", None)])
+
+    async def test_a_waiter_older_than_the_end_of_a_conversation_is_refused(self):
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("SessionEnd", when=at(4), detail={"reason": "clear"})
+        stale, _ = await self.open_wait(when=at(3))
+        self.assertEqual(await asyncio.wait_for(stale, 5), {"cancel": True})
+        fresh, _ = await self.open_wait(when=at(5))  # the SessionStart of the /clear that followed
+        await self.waiting()
+        self.assertFalse(fresh.done())
+
+    async def test_a_waiter_after_the_last_prompt_is_kept(self):
+        await self.observe("UserPromptSubmit", when=at(5), text="ход")
+        await self.observe("Stop", when=at(6), text="ответ")
+        answer, _ = await self.open_wait(when=at(7))
+        await self.waiting()
+        self.assertFalse(answer.done())
+
+    async def test_the_waiter_of_a_turn_survives_the_spool_copy_of_its_own_prompt_arriving_late(self):
+        # The mailbox was down for a whole turn: its prompt (5) and Stop (7) come from the spool after the
+        # waiter of that Stop has connected, and the earlier turn's waiter (2) connects last.
+        await self.observe("SessionStart", when=at(1))
+        current, _ = await self.open_wait(when=at(7))
+        await self.waiting()
+        earlier, _ = await self.open_wait(when=at(2))
+        self.assertEqual(await asyncio.wait_for(earlier, 5), {"superseded": True})
+        await self.observe("UserPromptSubmit", when=at(5), text="ход")
+        await asyncio.sleep(0.1)
+        self.assertFalse(current.done())
+        self.assertEqual(len(self.delivery.waiting), 1)
 
     async def test_a_prompt_and_an_end_cancel_the_waiter(self):
         await self.observe("SessionStart", when=at(1))
@@ -864,13 +1014,35 @@ class WaitTest(DeliveryCase):
         await self.observe("SessionStart", when=at(1))
         answer, _ = await self.open_wait(when=at(2))
         await self.waiting()
-        message = self.send("проверь сборку")["message_id"]
+        sent = self.send("проверь сборку")
+        message = sent["message_id"]
+        self.assertEqual(sent["delivery"], "waiter")
         self.assertEqual(await asyncio.wait_for(answer, 5), {"messages": [{"id": message,
                                                                            "text": "проверь сборку"}]})
         await self.delivery.settle()
         self.assertEqual(self.messages(), [(message, "delivered", "waiter")])
         self.assertEqual(self.session()[2::3], ("working", message))
         self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None)])
+
+    async def test_a_send_to_an_idle_session_without_a_waiter_says_it_waits_for_the_next_turn(self):
+        await self.observe("SessionStart", when=at(1))
+        sent = self.send("некому забрать")
+        self.assertEqual((sent["session_state"], sent["delivery"]), ("idle", "next_turn"))
+        await self.delivery.settle()
+        self.assertEqual(self.messages(), [(sent["message_id"], "queued", None)])
+
+    async def test_a_send_after_the_waiter_left_says_it_waits_for_the_next_turn(self):
+        await self.observe("SessionStart", when=at(1))
+        _, writer = await self.open_wait(when=at(2))
+        await self.waiting()
+        writer.close()
+        await writer.wait_closed()
+        await self.until(lambda: self.session()[0] not in self.delivery.waiting, "waiter removed")
+        self.assertEqual(self.send("уже никого")["delivery"], "next_turn")
+
+    async def test_a_send_to_a_session_in_a_turn_says_it_comes_at_the_end_of_the_turn(self):
+        await self.observe("UserPromptSubmit", when=at(1), text="ход")
+        self.assertEqual(self.send("в конце")["delivery"], "turn_end")
 
     async def test_a_secret_handed_to_a_waiter_is_cut_from_the_queue_table(self):
         await self.observe("SessionStart", when=at(1))

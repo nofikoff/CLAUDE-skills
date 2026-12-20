@@ -21,7 +21,12 @@ from types import ModuleType
 NOT_RECORDED = "[не записано: ошибка фильтра секретов]"
 LOCAL_RULE = "local-secret"
 DEFAULT_TIMEOUT = 5.0
+# A change of the secrets files re-reads the values at once (`_watched`); the period is the backstop for a change
+# their names, mtimes and sizes do not show, and is long because every re-read parses every file.
 REFRESH_SECONDS = 3600.0
+# gitleaks processes at once: a backlog (the spool after a stop, a scrub pass) must not make each of them miss
+# DEFAULT_TIMEOUT, and a timeout records NOT_RECORDED for good.
+MAX_PROCESSES = 8
 # Any code gitleaks does not use for its own failures (1, and 2 for a Go panic): found leaks stay distinct.
 LEAKS_FOUND = 42
 
@@ -95,7 +100,7 @@ def _occurrences(text: str, value: str, rule: str) -> list[tuple[int, int, str]]
 class Redactor:
     def __init__(self, gitleaks: str | None, *, config: Path, secrets_top: Path | None,
                  timeout: float = DEFAULT_TIMEOUT, refresh: float = REFRESH_SECONDS,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, processes: int = MAX_PROCESSES):
         """`gitleaks` is the absolute path from config.json; None (not installed) fails every call."""
         self.gitleaks = gitleaks
         self.config = Path(config)
@@ -105,19 +110,61 @@ class Redactor:
         self._clock = clock
         self._local: list[str] = []
         self._loaded_at: float | None = None
+        self._watched_at_load: tuple | None = None
+        self._processes = asyncio.Semaphore(processes)
+
+    def _secret_files(self) -> list[Path]:
+        """The files `leakscan.load_secrets(None, secrets_top)` reads, chosen the way it chooses them."""
+        listed = os.environ.get("LEAKSCAN_SECRETS")
+        if listed:
+            return [Path(item) for item in listed.split(":") if item]
+        return _leakscan_module().default_secret_files(self.secrets_top) if self.secrets_top is not None else []
+
+    def _watched(self) -> tuple:
+        """Name, mtime and size of each secrets file: a few stat calls, against a read of every file."""
+        watched = []
+        for path in self._secret_files():
+            info = os.stat(path)
+            watched.append((str(path), info.st_mtime_ns, info.st_size))
+        return tuple(watched)
 
     def _local_values(self) -> list[str]:
         now = self._clock()
-        if self._loaded_at is None or now - self._loaded_at >= self.refresh:
-            try:
+        try:
+            watched = self._watched()
+            if (self._loaded_at is None or watched != self._watched_at_load
+                    or now - self._loaded_at >= self.refresh):
                 pairs = _leakscan_module().load_secrets(None, self.secrets_top)
-            except RedactionError:
-                raise
-            except Exception as exc:  # leakscan's own errors name a file, never a value
-                raise RedactionError(f"local secrets: {exc.__class__.__name__}: {exc}") from None
-            self._local = [value for value, _alias in pairs]
-            self._loaded_at = now
+                self._local = [value for value, _alias in pairs]
+                self._loaded_at = now
+                # Taken before the read: a file that changes meanwhile is read again by the next call.
+                self._watched_at_load = watched
+        except RedactionError:
+            raise
+        except Exception as exc:  # leakscan's own errors name a file, never a value
+            raise RedactionError(f"local secrets: {exc.__class__.__name__}: {exc}") from None
         return self._local
+
+    async def _run(self, args: list[str], text: str) -> tuple[int, bytes, bytes]:
+        """(exit code, stdout, stderr) of gitleaks over `text`; at most `processes` run at a time."""
+        async with self._processes:
+            try:
+                # cwd "/": gitleaks reads .gitleaksignore from its working directory. Own session: a timeout kills
+                # the whole group, since wait() returns only once every holder of the pipes has exited.
+                proc = await asyncio.create_subprocess_exec(
+                    *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE, cwd="/", start_new_session=True)
+            except OSError as exc:
+                raise RedactionError(f"cannot start gitleaks: {exc.__class__.__name__}") from None
+            try:
+                stdout, stderr = await asyncio.wait_for(proc.communicate(text.encode("utf-8", "replace")),
+                                                        self.timeout)
+            except asyncio.TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                await proc.wait()
+                raise RedactionError(f"gitleaks did not answer within {self.timeout:g} s") from None
+            return proc.returncode, stdout, stderr
 
     async def _findings(self, text: str) -> list[dict]:
         if not self.gitleaks:
@@ -127,32 +174,17 @@ class Redactor:
                 "--exit-code", str(LEAKS_FOUND),
                 # The text is the author's prompt or Claude's answer: a comment in it must not switch a rule off.
                 "--ignore-gitleaks-allow"]
-        try:
-            # cwd "/": gitleaks reads .gitleaksignore from its working directory. Own session: a timeout kills
-            # the whole group, since wait() returns only once every holder of the pipes has exited.
-            proc = await asyncio.create_subprocess_exec(
-                *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE, cwd="/", start_new_session=True)
-        except OSError as exc:
-            raise RedactionError(f"cannot start gitleaks: {exc.__class__.__name__}") from None
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(text.encode("utf-8", "replace")),
-                                                    self.timeout)
-        except asyncio.TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            await proc.wait()
-            raise RedactionError(f"gitleaks did not answer within {self.timeout:g} s") from None
-        if proc.returncode not in (0, LEAKS_FOUND):
+        returncode, stdout, stderr = await self._run(args, text)
+        if returncode not in (0, LEAKS_FOUND):
             tail = stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
-            raise RedactionError(f"gitleaks exit {proc.returncode}: {tail[0][:200]}")
+            raise RedactionError(f"gitleaks exit {returncode}: {tail[0][:200]}")
         try:
             findings = json.loads(stdout)
         except ValueError:
             raise RedactionError("gitleaks report is not JSON") from None
         if not isinstance(findings, list) or not all(isinstance(item, dict) for item in findings):
             raise RedactionError("gitleaks report is not a list of findings")
-        if proc.returncode == LEAKS_FOUND and not findings:
+        if returncode == LEAKS_FOUND and not findings:
             raise RedactionError("gitleaks reported leaks and listed none")
         return findings
 

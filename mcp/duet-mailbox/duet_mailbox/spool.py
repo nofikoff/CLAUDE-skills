@@ -113,6 +113,14 @@ class SpoolIntake:
             except BadRequest:
                 malformed += 1
                 continue
+            except StoreWriteError:
+                raise  # the file stays for the next pass, whole
+            except Exception as exc:
+                # A line the observer cannot take must not block the session's spool for good: it is counted like
+                # an unparseable one. Only the class is logged, since the message of an error may quote the line.
+                log.warning("spool line of %s failed in the observer: %s", path.name, exc.__class__.__name__)
+                malformed += 1
+                continue
             accepted += 1
         if malformed:
             # Counted, never quoted: a line that failed to parse may still hold a secret.

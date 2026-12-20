@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import logging
 import os
 import sqlite3
 import threading
@@ -17,7 +18,9 @@ from pathlib import Path
 
 from .protocol import clip_text, utc_now
 
-SCHEMA_VERSION = 2
+log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 3
 DEFAULT_BUSY_TIMEOUT_MS = 1000
 RETENTION = timedelta(days=30)
 SESSION_STATES = ("idle", "working", "waiting_permission", "waiting_input", "ended", "lost")
@@ -201,7 +204,11 @@ _SCHEMA_V2 = (
     "CREATE INDEX messages_unredacted ON messages (id) WHERE status != 'queued' AND redacted_at IS NULL",
 )
 
-MIGRATIONS: dict[int, tuple[str, ...]] = {1: _SCHEMA_V1, 2: _SCHEMA_V2}
+# The generation a `waiters` row kept was written on every `wait` and read by nothing: which waiter stays is
+# decided in memory by `at` (intake.Delivery.wait).
+_SCHEMA_V3 = ("DROP TABLE IF EXISTS waiters",)
+
+MIGRATIONS: dict[int, tuple[str, ...]] = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V3}
 
 
 class StoreError(Exception):
@@ -228,6 +235,8 @@ def _connect(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
     try:
         conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
+        # Per connection: a text the queue table loses (UPDATE, purge) is zeroed in its page, not left in free space.
+        conn.execute("PRAGMA secure_delete = ON")
         rows = conn.execute("PRAGMA quick_check").fetchall()
         if rows != [("ok",)]:
             raise _Corrupt("quick_check: " + "; ".join(str(row[0]) for row in rows[:3]))
@@ -532,13 +541,17 @@ class Store:
                 (messages[-1][0], after, after, at, at, session))
             return Claim(at, messages, prior)
 
-    def start_waiter(self, session: int, *, at: str) -> int:
-        """Generation of the waiter now starting for `session`; each start supersedes the one before (FR-024)."""
-        with self._writing() as conn:
-            return conn.execute(
-                "INSERT INTO waiters (session, generation, started_at) VALUES (?, 1, ?) ON CONFLICT (session) "
-                "DO UPDATE SET generation = waiters.generation + 1, started_at = excluded.started_at "
-                "RETURNING generation", (session, at)).fetchone()[0]
+    def last_turn_boundary(self, session: int) -> str | None:
+        """The latest `at` of a prompt or of the end of a conversation of `session`; None when it has had neither.
+
+        A waiter started before it belongs to a turn that is over (contracts/hook-socket.md §wait).
+        """
+        with self._lock:
+            return self._conn.execute(
+                "SELECT max(boundary) FROM ("
+                "SELECT max(at) AS boundary FROM events WHERE session = ? AND kind = 'prompt' "
+                "UNION ALL SELECT max(ended_at) FROM conversations WHERE session = ?)",
+                (session, session)).fetchone()[0]
 
     def add_from_duet(self, session: int, *, at: str, conversation: str | None,
                       messages: Iterable[tuple[int, str]]) -> list[int]:
@@ -571,17 +584,32 @@ class Store:
                 "SELECT id, text FROM messages WHERE status != 'queued' AND redacted_at IS NULL ORDER BY id LIMIT ?",
                 (limit,)).fetchall()
 
-    def set_redacted(self, messages: Iterable[tuple[int, str]]) -> None:
-        """Put the filtered text into messages past `queued` that still hold the one as sent.
+    def set_redacted(self, messages: Iterable[tuple[int, str]]) -> int:
+        """Put the filtered text into messages past `queued` that still hold the one as sent; rows cut.
 
         A queued message keeps its text, which is what the session will receive, and a message already cut is
         left as it is.
         """
         now = utc_now()
         with self._writing() as conn:
-            conn.executemany("UPDATE messages SET text = ?, redacted_at = ? "
-                             "WHERE id = ? AND status != 'queued' AND redacted_at IS NULL",
-                             [(text, now, message) for message, text in messages])
+            return conn.executemany("UPDATE messages SET text = ?, redacted_at = ? "
+                                    "WHERE id = ? AND status != 'queued' AND redacted_at IS NULL",
+                                    [(text, now, message) for message, text in messages]).rowcount
+
+    def checkpoint(self) -> None:
+        """Empty the WAL: it keeps the pages a cut text was in until a checkpoint rewrites them.
+
+        Called after the queue table loses a text as sent. A checkpoint that cannot finish leaves that text in the
+        WAL until the next one, and is logged, not raised: the cut itself is already committed.
+        """
+        with self._lock:
+            try:
+                busy = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            except sqlite3.Error as exc:
+                log.warning("WAL checkpoint failed: %s", exc)
+                return
+        if busy:
+            log.warning("WAL checkpoint was blocked by another connection: the WAL keeps the text as sent")
 
     def take_undelivered(self, *, session: int | None, at: str) -> list[tuple[int, int, str]]:
         """(message id, session id, text) of undelivered messages not shown yet; marks them shown (FR-009).

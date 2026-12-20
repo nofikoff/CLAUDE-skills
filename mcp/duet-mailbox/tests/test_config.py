@@ -1,4 +1,4 @@
-"""State directory layout and config.json of the Duet mailbox (tasks.md T002, data-model.md §config.json)."""
+"""State directory layout and config.json of the Duet mailbox (data-model.md §config.json)."""
 import json
 import os
 import shutil

@@ -10,6 +10,7 @@ import json
 import os
 import select
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -143,8 +144,14 @@ def session_title(hook_input, environ, pid):
         return given
     try:
         config_dir = environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-        with open(os.path.join(config_dir, "sessions", "%d.json" % pid), "rb") as handle:
-            name = json.loads(handle.read(SESSION_FILE_LIMIT).decode("utf-8", "replace")).get("name")
+        # O_NONBLOCK: opening a FIFO for reading would wait for a writer, and no budget of the hook covers that.
+        fd = os.open(os.path.join(config_dir, "sessions", "%d.json" % pid), os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            name = json.loads(os.read(fd, SESSION_FILE_LIMIT).decode("utf-8", "replace")).get("name")
+        finally:
+            os.close(fd)
     except Exception:  # noqa: BLE001 — no file, a cut or foreign format, a recursion limit: all mean no title
         return None
     return name if isinstance(name, str) and name.strip() else None

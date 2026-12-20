@@ -1,4 +1,4 @@
-"""duetctl.py: install, uninstall, rotate-token, status (tasks.md T011, FR-016).
+"""duetctl.py: install, uninstall, rotate-token, status (FR-016).
 
 Each case runs duetctl.py as the author would, in its own process, with HOME, DUET_MAILBOX_HOME, launchctl
 (DUETCTL_LAUNCHCTL) and pbcopy (DUETCTL_PBCOPY) replaced: nothing reaches the real launchd, clipboard or
@@ -235,7 +235,7 @@ class TunnelCase(DuetctlCase):
 
 
 class TunnelInstallTest(TunnelCase):
-    """install with a tunnel (tasks.md T022, FR-015): cloudflared.yml, the tunnel agent, its launchd calls."""
+    """install with a tunnel (FR-015): cloudflared.yml, the tunnel agent, its launchd calls."""
 
     def test_ingress_sends_only_duet_to_the_mailbox_and_404_to_the_rest(self):
         self.install()

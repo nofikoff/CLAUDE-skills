@@ -1,4 +1,4 @@
-"""HTTP entrance of the mailbox (tasks.md T009, FR-014, FR-015, FR-029, research.md R5).
+"""HTTP entrance of the mailbox (FR-014, FR-015, FR-029, research.md R5).
 
 Starlette TestClient against the assembled app: the token check, the Host check of the MCP SDK and the client
 address that reaches a tool call.
@@ -154,14 +154,42 @@ class ClientAddressTest(HttpCase):
         self.assert_answered(response)
         return response.json()["result"]["structuredContent"]
 
-    def test_cloudflare_address_reaches_the_call(self):
-        self.assertEqual(self.result(self.call(CF_Connecting_IP="160.79.104.10")), {"client_ip": "160.79.104.10"})
+    def test_cloudflare_address_reaches_the_call_under_the_public_host(self):
+        self.assertEqual(self.result(self.call(Host=HOST, CF_Connecting_IP="160.79.104.10")),
+                         {"client_ip": "160.79.104.10"})
+
+    def test_the_public_host_is_matched_without_regard_to_case(self):
+        self.assertEqual(self.result(self.call(Host=HOST.upper(), CF_Connecting_IP="160.79.104.10")),
+                         {"client_ip": "160.79.104.10"})
 
     def test_a_local_call_has_no_address(self):
         self.assertEqual(self.result(self.call()), {"client_ip": None})
 
+    def test_a_local_call_cannot_pass_for_an_external_one(self):
+        for host in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+            with self.subTest(host=host):
+                self.assertEqual(self.result(self.call(Host=host, CF_Connecting_IP="160.79.104.10")),
+                                 {"client_ip": None})
+
     def test_a_malformed_address_is_dropped(self):
-        self.assertEqual(self.result(self.call(CF_Connecting_IP="x" * 300)), {"client_ip": None})
+        self.assertEqual(self.result(self.call(Host=HOST, CF_Connecting_IP="x" * 300)), {"client_ip": None})
+
+    def test_the_401_line_names_the_address_only_under_the_public_host(self):
+        with self.assertLogs(http.log, "INFO") as logged:
+            self.call(token="wrong", Host=HOST, CF_Connecting_IP="160.79.104.10")
+            self.call(token="wrong", CF_Connecting_IP="160.79.104.11")
+        self.assertIn("from 160.79.104.10", logged.output[0])
+        self.assertIn("from a local client", logged.output[1])
+        self.assertNotIn("160.79.104.11", logged.output[1])
+
+
+class NoPublicHostAddressTest(HttpCase):
+    host = None
+
+    def test_without_a_public_host_no_address_is_trusted(self):
+        response = self.call(Host=f"localhost:{PORT}", CF_Connecting_IP="160.79.104.10")
+        self.assert_answered(response)
+        self.assertEqual(response.json()["result"]["structuredContent"], {"client_ip": None})
 
 
 if __name__ == "__main__":

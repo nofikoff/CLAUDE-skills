@@ -1,4 +1,4 @@
-"""hook.py (tasks.md T008, T027, T028, contracts/hook-socket.md, contracts/settings-hooks.md).
+"""hook.py (contracts/hook-socket.md, contracts/settings-hooks.md).
 
 Runs under /usr/bin/python3 3.9 as well as under uv: keep the syntax 3.9. Every case starts the hook as Claude Code
 does, `/usr/bin/python3 -I hook.py <op>`, with PATH=/nonexistent and an environment built from scratch, so the
@@ -326,9 +326,11 @@ class RequestTest(HookCase):
         self.assertEqual(box.requests[0]["text"], "a\ufffdb")
 
     def test_long_text_is_clipped_before_the_socket(self):
-        request = self.observe(prompt("ж" * 50000))
+        request = self.observe(prompt("жж " * 20000))
         self.assertLessEqual(len(request["text"].encode("utf-8")), protocol.MAX_TEXT_BYTES)
         self.assertTrue(request["text"].endswith("[усечено: исходно 98 КБ]"))
+        self.assertEqual(request["text"].split()[0], "жж")
+        self.assertGreater(len(request["text"].encode("utf-8")), protocol.MAX_TEXT_BYTES - 64)  # cut at a word
 
     def test_without_claude_pid_the_nearest_claude_ancestor_is_the_session(self):
         box = self.mailbox()
@@ -364,7 +366,7 @@ class RequestTest(HookCase):
 
 
 class SessionNameTest(HookCase):
-    """T042: a session without `session_title` in the input still has the name Claude Code keeps for it.
+    """A session without `session_title` in the input still has the name Claude Code keeps for it.
 
     Every case points HOME or CLAUDE_CONFIG_DIR into the temporary directory, never at the author's real
     `~/.claude/sessions`.
@@ -450,6 +452,17 @@ class SessionNameTest(HookCase):
     def test_a_directory_in_place_of_the_file_means_no_title(self):
         (self.profile / "sessions" / ("%d.json" % ME)).mkdir(parents=True)
         self.assertIsNone(self.observe(CLAUDE_CONFIG_DIR=str(self.profile))["title"])
+
+    def test_a_fifo_in_place_of_the_file_means_no_title_and_no_wait(self):
+        # Opened for reading, a FIFO waits for a writer that never comes: the run would end at the 20 s timeout of
+        # run_hook instead of answering within its budgets.
+        folder = self.profile / "sessions"
+        folder.mkdir(parents=True)
+        os.mkfifo(str(folder / ("%d.json" % ME)))
+        started = time.monotonic()
+        self.assertIsNone(self.observe(CLAUDE_CONFIG_DIR=str(self.profile))["title"])
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(self.hook_log(), "")
 
     def test_a_file_past_the_read_limit_is_cut_and_yields_no_title(self):
         # One bounded read: a megabyte of padding must neither be loaded nor parsed.
@@ -540,7 +553,7 @@ class SpoolTest(HookCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_spooled_text_is_clipped_too(self):
-        self.run_hook("observe", prompt("ж" * 50000))
+        self.run_hook("observe", prompt("жж " * 20000))
         line = (Path(str(self.stem()) + ".jsonl")).read_bytes()
         self.assertLess(len(line), protocol.MAX_TEXT_BYTES + 2048)
         self.assertTrue(self.spool_lines()[0]["text"].endswith("[усечено: исходно 98 КБ]"))

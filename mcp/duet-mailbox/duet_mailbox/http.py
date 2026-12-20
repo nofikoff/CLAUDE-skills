@@ -25,7 +25,9 @@ log = logging.getLogger(__name__)
 
 PATH = "/duet"
 CLIENT_IP_HEADER = "cf-connecting-ip"
+_CLIENT_IP = CLIENT_IP_HEADER.encode()
 _AUTHORIZATION = b"authorization"
+_HOST = b"host"
 
 TokenSource = Callable[[], "str | None"]
 Lifespan = Callable[[Starlette], AbstractAsyncContextManager]
@@ -72,11 +74,14 @@ class BearerAuth:
     """ASGI middleware: an HTTP request without `Authorization: Bearer <current token>` gets 401.
 
     The token is asked for on every request, so a rotation in config.json applies to the next one (FR-016).
+    `host` is the public host: Cloudflare sets the client-address header on its edge, so only a request that came
+    in under that Host may carry one. On any other Host the header is the caller's own and is removed.
     """
 
-    def __init__(self, app: ASGIApp, token: TokenSource):
+    def __init__(self, app: ASGIApp, token: TokenSource, host: str | None = None):
         self.app = app
         self.token = token
+        self.host = host.lower() if host else None
 
     def _authorised(self, scope: Scope) -> bool:
         expected = self.token()
@@ -84,6 +89,14 @@ class BearerAuth:
         if not expected or presented is None:
             return False
         return hmac.compare_digest(presented, expected.encode("utf-8"))
+
+    def _without_untrusted_address(self, scope: Scope) -> Scope:
+        if _header(scope, _CLIENT_IP) is None:
+            return scope
+        asked = _header(scope, _HOST)
+        if self.host is not None and asked is not None and asked.decode("latin-1").lower() == self.host:
+            return scope
+        return dict(scope, headers=[(name, value) for name, value in scope["headers"] if name != _CLIENT_IP])
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -93,9 +106,10 @@ class BearerAuth:
             # Before accept, a close is answered with 403: no route here speaks websocket anyway.
             await send({"type": "websocket.close", "code": 1008})
             return
+        scope = self._without_untrusted_address(scope)
         if not self._authorised(scope):
             log.info("401 for %s %s from %s", scope.get("method"), scope.get("path"),
-                     _address(_header(scope, CLIENT_IP_HEADER.encode())) or "a local client")
+                     _address(_header(scope, _CLIENT_IP)) or "a local client")
             response = PlainTextResponse("unauthorized", status_code=401, headers={"WWW-Authenticate": "Bearer"})
             await response(scope, receive, send)
             return
@@ -103,7 +117,11 @@ class BearerAuth:
 
 
 def client_ip(ctx: Context) -> str | None:
-    """Address of the caller as Cloudflare reports it; None for a local call or outside a request (FR-029)."""
+    """Address of the caller as Cloudflare reports it; None for a local call or outside a request (FR-029).
+
+    BearerAuth leaves the header only on requests that came in under the public host, so a local caller cannot
+    pass for an external one.
+    """
     try:
         headers = ctx.headers
     except ValueError:
@@ -130,5 +148,5 @@ def create_app(mcp: MCPServer, *, token: TokenSource, host: str | None, port: in
             await stack.enter_async_context(mcp.session_manager.run())
             yield
 
-    return Starlette(routes=[Mount("/", app=inner)], middleware=[Middleware(BearerAuth, token=token)],
+    return Starlette(routes=[Mount("/", app=inner)], middleware=[Middleware(BearerAuth, token=token, host=host)],
                      lifespan=run)

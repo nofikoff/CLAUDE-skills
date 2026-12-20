@@ -40,7 +40,7 @@ launchctl kickstart -k gui/$(id -u)/local.claude.duet-mailbox   # перезап
 - **Cloudflare, один раз**: named tunnel и DNS-запись для хоста, затем custom rule WAF на хост с действием Block для всего вне исходящих диапазонов Anthropic ([research.md](../../specs/023-duet-mailbox/research.md) R8). После `cloudflared tunnel route dns` удалить `~/.cloudflared/cert.pem`: он управляет всеми tunnels аккаунта, а `tunnel run` нужен только файл credentials. `duetctl.py status` проверяет правило с Mac: «WAF: на месте (403)».
 - **Duet, при подключении и после каждого `rotate-token`**: custom connector с URL `https://duet-mailbox.example.com/duet` и API key из буфера обмена в заголовке `Authorization: Bearer`.
 
-## Утечка токена
+## Token leak
 
 1. `python3 duetctl.py tunnel-off` — публичный вход закрыт, журнал пишется дальше.
 2. `python3 duetctl.py rotate-token` — новый токен в буфере обмена; прежний не действует уже со следующего запроса, перезапуск не нужен.
@@ -57,7 +57,7 @@ launchctl kickstart -k gui/$(id -u)/local.claude.duet-mailbox   # перезап
 
 4. Новый токен — в connector Duet; публичный вход возвращает `python3 duetctl.py install --host duet-mailbox.example.com --credentials ~/.cloudflared/<TunnelID>.json`.
 
-## Откат
+## Rollback
 
 1. Основная сессия удаляет девять записей hooks из `~/.claude/settings.json`; субагентам правка этого файла запрещена (`hooks/scope_check.sh`).
 2. `python3 duetctl.py uninstall` оставляет каталог состояния с журналом, `uninstall --purge` удаляет и его.

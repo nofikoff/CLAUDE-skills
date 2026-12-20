@@ -14,7 +14,7 @@ from .store import TERMINAL_STATES, Claim, SessionRow, Store
 
 log = logging.getLogger(__name__)
 
-# Not a hook event: the mailbox handed a Duet message to an idle session, which starts a turn (T029).
+# Not a hook event: the mailbox handed a Duet message to an idle session, which starts a turn.
 DELIVERED = "Delivered"
 _TURN = ("working", "waiting_permission", "waiting_input")
 _NOTIFICATION_STATES = {

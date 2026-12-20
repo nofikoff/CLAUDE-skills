@@ -1,4 +1,4 @@
-"""Secret redaction before the journal (tasks.md T005, FR-010, SC-010, research.md R6).
+"""Secret redaction before the journal (FR-010, SC-010, research.md R6).
 
 Real gitleaks with the repository's .gitleaks.toml; every secret is generated at run time, so this file
 itself carries none for the commit hooks to find.
@@ -18,7 +18,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from duet_mailbox.redact import NOT_RECORDED, RedactionError, Redactor  # noqa: E402
+from duet_mailbox import redact as redact_module  # noqa: E402
+from duet_mailbox.protocol import MAX_TEXT_BYTES, clip_text  # noqa: E402
+from duet_mailbox.redact import RedactionError, Redactor  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
 GITLEAKS_CONFIG = REPO / ".gitleaks.toml"
@@ -165,22 +167,103 @@ class FailureTest(RedactCase):
         with self.assertRaises(RedactionError):
             await self.redactor().redact("текст")
 
-    def test_marker_for_unrecorded_text(self):
-        self.assertEqual(NOT_RECORDED, "[не записано: ошибка фильтра секретов]")
-
-
 class RefreshTest(RedactCase):
-    async def test_local_values_are_reread_once_an_hour(self):
-        first, second = "zq" + secrets.token_hex(12), "zq" + secrets.token_hex(12)
+    """The clock stands still in these cases: only a change of the files may make the redactor read them again."""
+
+    @staticmethod
+    def value() -> str:
+        return "zq" + secrets.token_hex(12)
+
+    async def test_a_value_written_to_the_file_is_cut_at_once(self):
+        first, second = self.value(), self.value()
         path = self.secrets_file(f"MY_KEY={first}\n")
-        now = [1000.0]
-        redactor = self.redactor(clock=lambda: now[0])
+        redactor = self.redactor(clock=lambda: 1000.0)
         self.assertNotIn(first, await redactor.redact(first))
-        path.write_text(f"MY_KEY={second}\n", encoding="utf-8")
-        now[0] += 60
-        self.assertIn(second, await redactor.redact(second))
-        now[0] += 3600
+        path.write_text(f"MY_KEY={first}\nNEW_KEY={second}\n", encoding="utf-8")
+        self.assertNotIn(second, await redactor.redact(f"вставил {second}"))
+
+    async def test_a_new_secrets_file_is_picked_up_at_once(self):
+        first, second = self.value(), self.value()
+        self.secrets_file(f"MY_KEY={first}\n")
+        redactor = self.redactor(clock=lambda: 1000.0)
+        self.assertNotIn(first, await redactor.redact(first))
+        self.secrets_file(f"OTHER_KEY={second}\n", name=".duet-test-keys-2")
         self.assertNotIn(second, await redactor.redact(second))
+
+    async def test_a_rewrite_of_the_same_size_is_seen_by_its_mtime(self):
+        first, second = self.value(), self.value()
+        path = self.secrets_file(f"MY_KEY={first}\n")
+        redactor = self.redactor(clock=lambda: 1000.0)
+        self.assertNotIn(first, await redactor.redact(first))
+        before = path.stat()
+        path.write_text(f"MY_KEY={second}\n", encoding="utf-8")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 5_000_000))
+        self.assertEqual(path.stat().st_size, before.st_size)
+        self.assertNotIn(second, await redactor.redact(second))
+
+    async def test_unchanged_files_are_read_once_until_the_period_ends(self):
+        self.secrets_file(f"MY_KEY={self.value()}\n")
+        now = [1000.0]
+        redactor = self.redactor(clock=lambda: now[0], refresh=3600.0)
+        module = redact_module._leakscan_module()
+        with mock.patch.object(module, "load_secrets", wraps=module.load_secrets) as loader:
+            for _ in range(3):
+                await redactor.redact("текст")
+            self.assertEqual(loader.call_count, 1)
+            now[0] += 3600
+            await redactor.redact("текст")
+            self.assertEqual(loader.call_count, 2)
+
+
+class ClippedTextTest(RedactCase):
+    """The hook cuts a long text before the mailbox filters it: no half of a secret may stay behind (FR-010)."""
+
+    @staticmethod
+    def across_the_cut(secret: str) -> str:
+        # The cut falls 12 bytes into the secret; the marker of a text this long is 41 bytes.
+        return "a" * (MAX_TEXT_BYTES - 41 - 13) + " " + secret + " хвост" * 100
+
+    def assert_cut_inside(self, text: str, secret: str) -> None:
+        room = MAX_TEXT_BYTES - 41
+        self.assertIn(secret[:12], text.encode("utf-8")[:room].decode("utf-8", "ignore"))
+        self.assertNotIn(secret, text.encode("utf-8")[:room].decode("utf-8", "ignore"))
+
+    async def test_a_local_value_across_the_cut_leaves_no_fragment(self):
+        value = self.value_in_file()
+        text = self.across_the_cut(value)
+        self.assert_cut_inside(text, value)
+        out = await self.redactor().redact(clip_text(text))
+        self.assertNotIn(value[:12], out)
+        self.assertTrue(out.startswith("a" * 100))  # the text before the secret stays
+
+    async def test_a_rule_secret_across_the_cut_leaves_no_fragment(self):
+        token = github_token()
+        text = self.across_the_cut(token)
+        self.assert_cut_inside(text, token)
+        out = await self.redactor().redact(clip_text(text))
+        self.assertNotIn(token[:12], out)
+
+    def value_in_file(self) -> str:
+        value = "zq" + secrets.token_hex(12)
+        self.secrets_file(f"MY_KEY={value}\n")
+        return value
+
+
+class ConcurrencyTest(RedactCase):
+    async def test_no_more_gitleaks_processes_than_the_limit_run_at_once(self):
+        running, seen = self.tmp / "running", self.tmp / "seen"
+        running.mkdir()
+        redactor = self.redactor(self.fake_gitleaks(
+            f'/usr/bin/touch "{running}/$$"\n'
+            f'/bin/ls "{running}" | /usr/bin/wc -l >> "{seen}"\n'
+            "/bin/sleep 0.15\n"
+            f'/bin/rm "{running}/$$"\n'
+            "echo '[]'\n"), processes=2, timeout=30)
+        results = await asyncio.gather(*(redactor.redact(f"текст {n}") for n in range(6)))
+        self.assertEqual(results, [f"текст {n}" for n in range(6)])
+        peaks = [int(line) for line in seen.read_text().split()]
+        self.assertEqual(len(peaks), 6)
+        self.assertEqual(max(peaks), 2)
 
 
 if __name__ == "__main__":

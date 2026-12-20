@@ -1,4 +1,4 @@
-"""Mailbox assembly (tasks.md T010): scheduler, lifespan, logging, and one real start under uvicorn."""
+"""Mailbox assembly: scheduler, lifespan, logging, and one real start under uvicorn."""
 import asyncio
 import json
 import logging
@@ -171,7 +171,7 @@ class LifespanTest(MailboxCase):
     def test_store_socket_and_http_come_up_together(self):
         mailbox = server.Mailbox(self.layout, self.settings)
         client = self.client(mailbox)
-        self.assertEqual(mailbox.store.schema_version(), 2)
+        self.assertEqual(mailbox.store.schema_version(), 3)
         self.assertEqual(stat.S_IMODE(self.layout.sock.stat().st_mode), 0o600)
         self.assertIn("error", ask_socket(self.layout.sock, {"op": "ping", "v": PROTOCOL_VERSION}))
         response = client.post("/duet", json=rpc("tools/list"),
@@ -268,7 +268,7 @@ class LifespanTest(MailboxCase):
             mailbox = server.Mailbox(self.layout, settings)
         self.assertIn("gitleaks", "\n".join(caught.output))
         self.client(mailbox)
-        self.assertEqual(mailbox.store.schema_version(), 2)
+        self.assertEqual(mailbox.store.schema_version(), 3)
         self.assertEqual(ask_socket(self.layout.sock, observe_request("секрет или нет — не узнать")), {"ok": True})
         with mailbox.store.reading() as conn:
             self.assertEqual(conn.execute("SELECT kind, text FROM events").fetchall(),

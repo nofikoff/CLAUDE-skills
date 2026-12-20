@@ -103,12 +103,15 @@ class Mailbox:
         self.scheduler.every(SPOOL_SECONDS, self.take_spool, name="spool")
         self.scheduler.every(PURGE_SECONDS, self.purge, name="purge")
         self.mcp = MCPServer("duet-mailbox", version=VERSION)
-        self.tools = tools.Tools(lambda: self.store, spool=layout.spool, wake=self.wake)
+        self.tools = tools.Tools(lambda: self.store, spool=layout.spool, wake=self.wake, waiting=self.waiting)
         tools.register(self.mcp, self.tools)
 
     def wake(self, session: int) -> None:
         if self.delivery is not None:
             self.delivery.wake(session)
+
+    def waiting(self) -> frozenset[int]:
+        return self.delivery.waiting if self.delivery is not None else frozenset()
 
     def check_liveness(self) -> None:
         lost = sessions.check_liveness(self.store)
