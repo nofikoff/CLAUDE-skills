@@ -262,11 +262,15 @@ RESUMED_NOTICE = "возобновлён разговор сессии"
 # failed API call end its turn without a Stop, so the waiter from before it is the only one the session has
 # (contracts/hook-socket.md §wait).
 _CANCELLING = "SessionEnd"
-# Prompts Claude Code (2.1.353, measured 2026-12-20) opens a turn with by itself all start with this tag.
+# Prompts Claude Code (2.1.353, measured 2026-12-20) opens a turn with by itself start with one of these tags.
 _NOTIFICATION = "<task-notification>"
 # A background agent or command that ended: the prompt is one notification, its first child the task id.
 _TASK_HEAD = _NOTIFICATION + "\n<task-id>"
 _TASK_TAIL = "\n</task-notification>"
+# A backgrounded subagent handing its report back. Claude Code indents every report line, so the closing tag at
+# column zero is the element's own end.
+_HAND_BACK_HEAD = re.compile(r'<agent-message from="[^"\n]+">\n')
+_HAND_BACK_TAIL = "\n</agent-message>"
 # An asyncRewake hook's exit 2: a notification, then a reminder holding this line, the waiter's frame right after
 # the colon.
 _WAKE_UP_LINE = re.compile(r'^Stop hook blocking error from command "[^"\n]*": ' + re.escape(FRAME) + r"$", re.M)
@@ -278,7 +282,11 @@ def injected_shape(text: str | None) -> Injected | None:
     Anchored at both ends, so a notification the author pastes into a prompt of their own stays theirs. The hook's
     64 KB cut leaves a long agent result without its closing tag, and then the head alone decides.
     """
-    if text is None or not text.startswith(_NOTIFICATION):
+    if text is None:
+        return None
+    if _HAND_BACK_HEAD.match(text) is not None and (text.rstrip().endswith(_HAND_BACK_TAIL) or clipped(text)):
+        return Injected.TASK
+    if not text.startswith(_NOTIFICATION):
         return None
     if text.startswith(_TASK_HEAD) and (text.rstrip().endswith(_TASK_TAIL) or clipped(text)):
         return Injected.TASK

@@ -1284,6 +1284,14 @@ def task_notification(result: str | None = "агент закончил", task_i
     return text + "</task-notification>"
 
 
+def agent_message(report: str = "агент закончил", agent_id: str = "a4afb694866f4cab1") -> str:
+    """The prompt Claude Code 2.1.353 starts a turn with when a backgrounded subagent hands its report back: the
+    layout of a live journal row of 2026-12-20 (acceptance of package 023), the frame text shortened."""
+    body = "\n".join("  " + line for line in report.splitlines())
+    return (f'<agent-message from="{agent_id}">\n[Subagent hand-back] The text below is the final report of a '
+            "subagent this session delegated to. The report follows:\n" + body + "\n</agent-message>")
+
+
 class InjectedPromptTest(DeliveryCase):
     """A background agent or command that ends opens a turn with a UserPromptSubmit nobody typed."""
 
@@ -1317,6 +1325,16 @@ class InjectedPromptTest(DeliveryCase):
         await self.delivery.settle()
         self.assertEqual(self.journal(), [("result", "агент проверил", None)])
 
+    async def test_a_subagent_hand_back_after_a_waiter_batch_leaves_no_row_and_keeps_the_link(self):
+        message = await self.woken()
+        await self.observe("UserPromptSubmit", when=utc_now(), text=wake_up(FRAME + "\nпроверь сборку\n"))
+        await self.observe("UserPromptSubmit", when=utc_now(), text=agent_message("сборка\nзелёная"))
+        self.assertEqual(self.session()[2::3], ("working", message))
+        await self.deliver("сборка зелёная", when=utc_now())
+        await self.delivery.settle()
+        self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None),
+                                          ("result", "сборка зелёная", message)])
+
     async def test_a_notification_the_hook_clipped_leaves_no_row(self):
         text = clip_text(task_notification(result="строка вывода агента " * 4000))
         self.assertFalse(text.endswith("</task-notification>"))
@@ -1324,10 +1342,19 @@ class InjectedPromptTest(DeliveryCase):
         await self.observe("UserPromptSubmit", when=at(2), text=text)
         self.assertEqual((self.journal(), self.session()[2]), ([], "working"))
 
+    async def test_a_hand_back_the_hook_clipped_leaves_no_row(self):
+        text = clip_text(agent_message("строка вывода агента " * 4000))
+        self.assertFalse(text.endswith("</agent-message>"))
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("UserPromptSubmit", when=at(2), text=text)
+        self.assertEqual((self.journal(), self.session()[2]), ([], "working"))
+
     async def test_an_author_prompt_holding_a_notification_stays_the_authors(self):
         await self.woken()
         for text in ("что значит это уведомление?\n" + task_notification(),
-                     task_notification() + "\nчто значит это уведомление?"):
+                     task_notification() + "\nчто значит это уведомление?",
+                     "что значит это уведомление?\n" + agent_message(),
+                     agent_message() + "\nчто значит это уведомление?"):
             with self.subTest(text=text[:30]):
                 await self.observe("UserPromptSubmit", when=utc_now(), text=text)
                 self.assertEqual(self.journal()[-1], ("prompt", text, None))
