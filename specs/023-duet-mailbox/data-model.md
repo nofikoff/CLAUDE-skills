@@ -55,7 +55,7 @@ SQLite в `~/.claude/duet-mailbox/mailbox.db`, режим WAL. Пишет и ч�
 | `session` | fk → `sessions.id` | |
 | `text` | text | как отправил Duet, только пока сообщение `queued`; после claim и до замены — тоже как отправлено (в сессию оно уходит как есть, FR-010). Затем — после вырезания секретов: вместе со строкой `from_duet` у доставленного, проходом `Delivery.scrub` у остальных (очередь завершённой или потерянной сессии, порция без записи журнала, строки базы до `redacted_at`). `read_messages` не показывает `undelivered`, пока текст не заменён |
 | `created_at` | text | |
-| `status` | text | `queued` → `delivered` или `undelivered` |
+| `status` | text | `queued` → `delivered` или `undelivered`; claim ожидателя, клиент которого ушёл до ответа, возвращает порцию из `delivered` в `queued` (`contracts/hook-socket.md` §Claim semantics) |
 | `claimed_at`, `claimed_by` | text null | `stop` или `waiter`; claim — один `UPDATE … WHERE status = 'queued'` на все сообщения сессии сразу (FR-008, FR-024) |
 | `reported_at` | text null | у `undelivered`: когда `read_messages` показал его Duet; показывается один раз (FR-009) |
 | `redacted_at` | text null | когда текст заменён отфильтрованным; null у строки не в `queued` — текст ещё как отправлен |

@@ -404,6 +404,58 @@ class RedactedTextTest(StoreCase):
         self.assertEqual(old.unredacted(), [(1, "старый сырой")])
 
 
+class UnclaimTest(StoreCase):
+    """A batch claimed for a waiter whose client left before the answer (contracts/hook-socket.md §Claim)."""
+
+    BEFORE = "2026-12-18T20:00:00.000+00:00"
+    AT = "2026-12-18T21:00:00.000+00:00"
+    LATER = "2026-12-18T21:05:00.000+00:00"
+
+    def setUp(self):
+        super().setUp()
+        self.store = self.open()
+        self.session = add_session(self.path, name="proj-abc")
+        conn = self.raw()
+        conn.execute("UPDATE sessions SET state_since = ?", (self.BEFORE,))
+        conn.commit()
+        self.message = self.store.enqueue(name="proj-abc", text="как отправлено", at=self.AT,
+                                          since="2026-12-18T20:59:00.000+00:00", limit=30).message_id
+        self.claim = self.store.claim(self.session, by="waiter", at=self.AT, only_in="idle",
+                                      decide=lambda current: "working")
+
+    def state(self):
+        return self.raw().execute("SELECT state, state_since, awaiting_reply FROM sessions").fetchone()
+
+    def message_row(self):
+        return self.raw().execute("SELECT status, claimed_at, claimed_by, text FROM messages").fetchone()
+
+    def test_the_batch_and_the_session_go_back_as_they_were(self):
+        self.assertEqual(self.state(), ("working", self.AT, self.message))
+        self.assertEqual(self.store.unclaim(self.session, self.claim), "queued")
+        self.assertEqual(self.message_row(), ("queued", None, None, "как отправлено"))
+        self.assertEqual(self.state(), ("idle", self.BEFORE, None))
+        self.assertEqual(self.store.unredacted(), [])
+
+    def test_a_prompt_recorded_in_between_keeps_its_turn(self):
+        self.store.observe(Observation(session=self.session, at=self.LATER, kind="prompt", text="автор",
+                                       reset_awaiting=True, decide=lambda current: "working"))
+        self.assertEqual(self.store.unclaim(self.session, self.claim), "queued")
+        self.assertEqual(self.message_row()[0], "queued")
+        self.assertEqual(self.state(), ("working", self.AT, None))
+
+    def test_an_interrupt_recorded_in_between_keeps_its_state_and_drops_the_reply_link(self):
+        self.store.transition(self.session, lambda current: "idle", at=self.LATER)
+        self.store.unclaim(self.session, self.claim)
+        self.assertEqual(self.state(), ("idle", self.LATER, None))
+
+    def test_a_session_that_ended_in_between_gets_the_batch_undelivered(self):
+        self.store.transition(self.session, lambda current: "ended", at=self.LATER, end_reason="logout")
+        self.assertEqual(self.store.unclaim(self.session, self.claim), "undelivered")
+        self.assertEqual(self.message_row()[0], "undelivered")
+        self.assertEqual(self.store.unredacted(), [(self.message, "как отправлено")])
+        self.assertEqual(self.state()[0], "ended")
+
+
 class TurnBoundaryTest(StoreCase):
     """The latest prompt or end of a conversation: a waiter older than it belongs to a turn that is over."""
 

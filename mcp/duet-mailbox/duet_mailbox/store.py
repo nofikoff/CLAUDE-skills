@@ -92,6 +92,10 @@ class Claim:
     messages: tuple[tuple[int, str], ...] = ()
     # sessions.awaiting_reply the claim replaced: the reply link of the result that ends the current turn.
     prior: int | None = None
+    # (sessions.state, state_since) before the claim and as the claim left them: `unclaim` puts the first back
+    # only while the session still holds the second.
+    before: tuple[str, str] | None = None
+    left: tuple[str, str] | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -534,12 +538,41 @@ class Store:
             if not messages:
                 return Claim(at)
             after = (decide(state) or state) if decide is not None else state
+            left = (after, since if after == state else max(since, at))
             conn.execute(
-                "UPDATE sessions SET awaiting_reply = ?, state = ?, "
-                "state_since = CASE WHEN state = ? THEN state_since ELSE max(state_since, ?) END, "
+                "UPDATE sessions SET awaiting_reply = ?, state = ?, state_since = ?, "
                 "last_activity = max(last_activity, ?) WHERE id = ?",
-                (messages[-1][0], after, after, at, at, session))
-            return Claim(at, messages, prior)
+                (messages[-1][0], *left, at, session))
+            return Claim(at, messages, prior, (state, since), left)
+
+    def unclaim(self, session: int, claim: Claim) -> str | None:
+        """Undo `claim` of a batch nobody received, in one transaction; the status its messages got.
+
+        The messages go back to `queued`, or to `undelivered` when the session has finished meanwhile (a finished
+        session holds no queued message, FR-009). The reply link and the state go back only while the session
+        still holds what the claim set: an event recorded in between has moved it on, and that event's own rule
+        stands (a prompt of the author starts a turn whose end takes the queue).
+        """
+        ids = [message for message, _ in claim.messages]
+        if not ids or claim.before is None or claim.left is None:
+            return None
+        marks = ", ".join("?" * len(ids))
+        with self._writing() as conn:
+            row = conn.execute("SELECT state FROM sessions WHERE id = ?", (session,)).fetchone()
+            status = "undelivered" if row is None or row[0] in TERMINAL_STATES else "queued"
+            # redacted_at cleared for a queued row: one that a scrub cut in between is what the session will get.
+            conn.execute(
+                f"UPDATE messages SET status = ?, claimed_at = NULL, claimed_by = NULL, "
+                f"redacted_at = CASE WHEN ? = 'queued' THEN NULL ELSE redacted_at END "
+                f"WHERE id IN ({marks}) AND status = 'delivered' AND claimed_at = ?",
+                (status, status, *ids, claim.at))
+            # Before the link goes back: a prompt in between leaves state and state_since as they were and shows
+            # only in the link it cleared.
+            conn.execute("UPDATE sessions SET state = ?, state_since = ? WHERE id = ? AND state = ? "
+                         "AND state_since = ? AND awaiting_reply = ?", (*claim.before, session, *claim.left, ids[-1]))
+            conn.execute("UPDATE sessions SET awaiting_reply = ? WHERE id = ? AND awaiting_reply = ?",
+                         (claim.prior, session, ids[-1]))
+            return status
 
     def last_turn_boundary(self, session: int) -> str | None:
         """The latest `at` of a prompt or of the end of a conversation of `session`; None when it has had neither.

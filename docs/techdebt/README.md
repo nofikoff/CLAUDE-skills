@@ -35,7 +35,6 @@
 - [2026-11-09 — `/landing audit` ни разу не запускал PSI и GA4 через браузер на реальной странице](2026-11-09-landing-audit-psi-and-browser-ga4-never-run.md) — аудиты есть только на nx-p, где GA4 шёл через `analytics-mcp`, а ключа PSI нет; закрывается приёмкой на example.com.
 
 - [2026-12-20 — duet-mailbox: после Esc или ошибки API сообщение ждёт следующего хода автора](2026-12-20-duet-mailbox-next-turn-after-interrupt.md) — `UserPromptSubmit` снимает ожидателя, а новый стартует на `Stop`, которого после прерывания нет; `send` отвечает `next_turn`.
-- [2026-12-20 — duet-mailbox: ожидатель, ушедший во время claim, оставляет порцию доставленной](2026-12-20-duet-mailbox-waiter-leaves-during-claim.md) — порция потеряна для сессии, она остаётся `working`; закрывается `Store.unclaim` после перепроверки `waiter.future`.
 - [2026-12-20 — duet-mailbox: `apply_event`, `Store.session()` и `TokenReader.error` достижимы только из тестов](2026-12-20-duet-mailbox-test-only-code.md) — тесты переходов проверяют код, которого в работе нет; перенос на `Observer.record`.
 - [2026-12-20 — duet-mailbox: живость и имя сессии из `ps lstart` и недокументированного файла](2026-12-20-duet-mailbox-claude-agents-json-liveness.md) — `claude agents --json` по словам автора даёт `pid`, `status`, `name`, `startedAt`; формат ещё не проверен.
 - [2026-12-20 — duet-mailbox: нет собственного предела подряд идущих `block` на Stop](2026-12-20-duet-mailbox-stop-block-cap.md) — единственная защита — `stop_hook_active`; предел Claude Code (8) сбрасывается и настраивается.

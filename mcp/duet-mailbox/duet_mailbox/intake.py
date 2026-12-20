@@ -459,7 +459,8 @@ class Delivery:
         if previous is not None:
             previous.answer({"superseded": True})
         try:
-            # A task, not awaited here: if the client leaves mid-claim, the claimed batch is still journalled.
+            # A task, not awaited here: a client that leaves cancels this handler, and a claim already started must
+            # still end either answered and journalled or back in the queue.
             self._spawn(self._offer(session.id))
             return await waiter.future
         finally:
@@ -473,6 +474,10 @@ class Delivery:
                 return
             claim = await asyncio.to_thread(sessions.claim, self.store, session, by="waiter")
             if not claim.messages:
+                return
+            if waiter.future.done():  # its client left during the claim: nobody received the batch
+                if await asyncio.to_thread(self.store.unclaim, session, claim) == "undelivered":
+                    self.scrub_soon()
                 return
             if self._waiters.get(session) is waiter:
                 del self._waiters[session]

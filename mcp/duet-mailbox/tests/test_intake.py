@@ -14,6 +14,7 @@ import stat
 import string
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -1090,6 +1091,38 @@ class WaitTest(DeliveryCase):
         message = self.send("никому")["message_id"]
         await self.delivery.settle()
         self.assertEqual(self.messages(), [(message, "queued", None)])
+
+    async def test_a_waiter_that_leaves_during_the_claim_puts_the_batch_back(self):
+        await self.observe("SessionStart", when=at(1))
+        _, writer = await self.open_wait(when=at(2))
+        await self.waiting()
+        claimed, release = threading.Event(), threading.Event()
+        claim = self.store.claim
+
+        def held_claim(*args, **kwargs):
+            result = claim(*args, **kwargs)
+            claimed.set()
+            release.wait(5)
+            return result
+
+        self.store.claim = held_claim
+        message = self.send("уйдёт обратно")["message_id"]
+        await self.until(claimed.is_set, "claim committed")
+        self.assertEqual(self.messages(), [(message, "delivered", "waiter")])
+        writer.close()
+        await writer.wait_closed()
+        await self.until(lambda: self.session()[0] not in self.delivery.waiting, "waiter removed")
+        self.store.claim = claim
+        release.set()
+        await self.delivery.settle()
+        self.assertEqual(self.messages(), [(message, "queued", None)])
+        self.assertEqual(self.session()[2::3], ("idle", None))
+        self.assertEqual(self.journal(), [])
+        self.assertEqual(self.rows("SELECT text, claimed_at, redacted_at FROM messages"),
+                         [("уйдёт обратно", None, None)])
+        answer, _ = await self.open_wait(when=at(3))
+        self.assertEqual(await asyncio.wait_for(answer, 5),
+                         {"messages": [{"id": message, "text": "уйдёт обратно"}]})
 
     async def test_a_finished_session_cancels_a_late_waiter(self):
         await self.observe("SessionStart", when=at(1))
