@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from duet_mailbox import PROTOCOL_VERSION  # noqa: E402
 from duet_mailbox.intake import TITLE_CACHE, Delivery, Intake, IntakeError, Observer, parse_event  # noqa: E402
-from duet_mailbox.protocol import utc_now  # noqa: E402
+from duet_mailbox.protocol import clip_text, utc_now  # noqa: E402
 from duet_mailbox.redact import NOT_RECORDED, Redactor  # noqa: E402
 from duet_mailbox.store import Store, StoreWriteError  # noqa: E402
 from duet_mailbox.tools import Tools  # noqa: E402
@@ -699,6 +699,16 @@ class DeliveryCase(ObserveCase):
     def send(self, text, pid=4242):
         return self.tools.send(self.session(pid)[1], text)
 
+    async def woken(self, text="проверь сборку"):
+        """An idle session whose waiter has just taken `text`; the id of its message."""
+        await self.observe("SessionStart", when=at(1))
+        answer, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        message = self.send(text)["message_id"]
+        await asyncio.wait_for(answer, 5)
+        await self.delivery.settle()
+        return message
+
     def messages(self):
         return self.rows("SELECT id, status, claimed_by FROM messages ORDER BY id")
 
@@ -1213,16 +1223,6 @@ def wake_up(stderr: str, label: str = "Stop") -> str:
 class WakeUpPromptTest(DeliveryCase):
     """The turn a waiter's exit 2 starts opens with a UserPromptSubmit that carries the batch, not the author."""
 
-    async def woken(self, text="проверь сборку"):
-        """An idle session whose waiter has just taken `text`; the id of its message."""
-        await self.observe("SessionStart", when=at(1))
-        answer, _ = await self.open_wait(when=at(2))
-        await self.waiting()
-        message = self.send(text)["message_id"]
-        await asyncio.wait_for(answer, 5)
-        await self.delivery.settle()
-        return message
-
     async def test_the_wake_up_prompt_leaves_no_row_and_the_result_answers_the_batch(self):
         message = await self.woken()
         for label in ("Stop", "SessionStart:startup"):  # the waiter of Stop and of SessionStart
@@ -1270,6 +1270,68 @@ class WakeUpPromptTest(DeliveryCase):
         await self.observe("UserPromptSubmit", when=utc_now(), text=text)
         self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None), ("result", "сделано", message),
                                           ("prompt", text, None)])
+
+
+def task_notification(result: str | None = "агент закончил", task_id: str = "a0123456789abcdef") -> str:
+    """The prompt Claude Code 2.1.353 starts a turn with when a background agent (`result` given) or a background
+    command (`result` None) ends: the tag layout of the 60 such rows of a live journal, 2026-12-20, contents made up."""
+    text = (f"<task-notification>\n<task-id>{task_id}</task-id>\n<tool-use-id>toolu_01AbCd</tool-use-id>\n"
+            f"<output-file>/private/tmp/tasks/{task_id}.output</output-file>\n<status>completed</status>\n"
+            "<summary>Фоновая задача завершилась</summary>\n")
+    if result is not None:
+        text += (f"<note>Полный вывод — в output-file.</note>\n<result>{result}</result>\n<usage><subagent_tokens>1200"
+                 "</subagent_tokens><tool_uses>3</tool_uses><duration_ms>45000</duration_ms></usage>\n")
+    return text + "</task-notification>"
+
+
+class InjectedPromptTest(DeliveryCase):
+    """A background agent or command that ends opens a turn with a UserPromptSubmit nobody typed."""
+
+    async def test_a_background_task_ending_after_a_waiter_batch_leaves_no_row_and_keeps_the_link(self):
+        message = await self.woken()
+        await self.observe("UserPromptSubmit", when=utc_now(), text=wake_up(FRAME + "\nпроверь сборку\n"))
+        for text in (task_notification(), task_notification(result=None, task_id="b0123abcd")):
+            await self.observe("UserPromptSubmit", when=utc_now(), text=text)
+            self.assertEqual(self.session()[2::3], ("working", message))
+        await self.deliver("сборка зелёная", when=utc_now())
+        await self.delivery.settle()
+        self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None),
+                                          ("result", "сборка зелёная", message)])
+
+    async def test_a_background_task_ending_after_a_stop_batch_keeps_the_link(self):
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("UserPromptSubmit", when=at(2), text="запрос автора")
+        message = self.send("и ещё это")["message_id"]
+        await self.deliver("ответ хода", when=at(3))
+        await self.observe("UserPromptSubmit", when=at(4), text=task_notification())
+        await self.deliver("сделано", active=True, when=at(5))
+        await self.delivery.settle()
+        self.assertEqual(self.journal(), [("prompt", "запрос автора", None), ("result", "ответ хода", None),
+                                          ("from_duet", "и ещё это", None), ("result", "сделано", message)])
+
+    async def test_a_background_task_ending_in_an_idle_session_starts_a_turn_without_a_row(self):
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("UserPromptSubmit", when=at(2), text=task_notification())
+        self.assertEqual(self.session()[2], "working")
+        await self.deliver("агент проверил", when=at(3))
+        await self.delivery.settle()
+        self.assertEqual(self.journal(), [("result", "агент проверил", None)])
+
+    async def test_a_notification_the_hook_clipped_leaves_no_row(self):
+        text = clip_text(task_notification(result="строка вывода агента " * 4000))
+        self.assertFalse(text.endswith("</task-notification>"))
+        await self.observe("SessionStart", when=at(1))
+        await self.observe("UserPromptSubmit", when=at(2), text=text)
+        self.assertEqual((self.journal(), self.session()[2]), ([], "working"))
+
+    async def test_an_author_prompt_holding_a_notification_stays_the_authors(self):
+        await self.woken()
+        for text in ("что значит это уведомление?\n" + task_notification(),
+                     task_notification() + "\nчто значит это уведомление?"):
+            with self.subTest(text=text[:30]):
+                await self.observe("UserPromptSubmit", when=utc_now(), text=text)
+                self.assertEqual(self.journal()[-1], ("prompt", text, None))
+                self.assertIsNone(self.session()[5])
 
 
 if __name__ == "__main__":

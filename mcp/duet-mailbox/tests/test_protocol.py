@@ -56,6 +56,11 @@ class ClipTextTest(unittest.TestCase):
                 self.assertLessEqual(len(protocol.clip_text(text, 300).encode("utf-8")), 300)
                 self.assertNotIn("\ufffd", protocol.clip_text(text, 300))
 
+    def test_clipped_tells_a_cut_text_by_its_marker_at_the_end(self):
+        self.assertTrue(protocol.clipped(protocol.clip_text("слово " * 7000)))  # 77 KB
+        self.assertFalse(protocol.clipped(protocol.clip_text("слово " * 50)))
+        self.assertFalse(protocol.clipped("цитата\n[усечено: исходно 3 КБ]\nи дальше текст автора"))
+
 
 class ProcessStartTest(unittest.TestCase):
     """`lstart` has no zone: the key of a session must not move when the system zone does."""

@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any
 
 from . import SUPPORTED_PROTOCOLS, sessions
-from .protocol import FRAME, utc_now
+from .protocol import FRAME, clipped, utc_now
 from .redact import NOT_RECORDED, RedactionError, Redactor
-from .store import TERMINAL_STATES, Claim, Observation, Store, StoreWriteError
+from .store import TERMINAL_STATES, Claim, Injected, Observation, Store, StoreWriteError
 
 log = logging.getLogger(__name__)
 
@@ -262,14 +262,27 @@ RESUMED_NOTICE = "возобновлён разговор сессии"
 # failed API call end its turn without a Stop, so the waiter from before it is the only one the session has
 # (contracts/hook-socket.md §wait).
 _CANCELLING = "SessionEnd"
-# How Claude Code (2.1.353, measured 2026-12-20) wraps an asyncRewake hook's stderr into the prompt of the turn its
-# exit 2 starts: a task notification holding this line, the waiter's frame right after the colon.
+# Prompts Claude Code (2.1.353, measured 2026-12-20) opens a turn with by itself all start with this tag.
+_NOTIFICATION = "<task-notification>"
+# A background agent or command that ended: the prompt is one notification, its first child the task id.
+_TASK_HEAD = _NOTIFICATION + "\n<task-id>"
+_TASK_TAIL = "\n</task-notification>"
+# An asyncRewake hook's exit 2: a notification, then a reminder holding this line, the waiter's frame right after
+# the colon.
 _WAKE_UP_LINE = re.compile(r'^Stop hook blocking error from command "[^"\n]*": ' + re.escape(FRAME) + r"$", re.M)
 
 
-def wake_up_shape(text: str | None) -> bool:
-    """The prompt looks like a waiter's wake-up; `Store.observe` decides whether a waiter batch stands behind it."""
-    return text is not None and text.startswith("<task-notification>") and _WAKE_UP_LINE.search(text) is not None
+def injected_shape(text: str | None) -> Injected | None:
+    """The wrapper of a prompt Claude Code starts a turn with by itself, None for the author's prompt.
+
+    Anchored at both ends, so a notification the author pastes into a prompt of their own stays theirs. The hook's
+    64 KB cut leaves a long agent result without its closing tag, and then the head alone decides.
+    """
+    if text is None or not text.startswith(_NOTIFICATION):
+        return None
+    if text.startswith(_TASK_HEAD) and (text.rstrip().endswith(_TASK_TAIL) or clipped(text)):
+        return Injected.TASK
+    return Injected.WAKE_UP if _WAKE_UP_LINE.search(text) is not None else None
 
 
 class Observer:
@@ -340,7 +353,10 @@ class Observer:
         if event.uid is not None and await asyncio.to_thread(self.store.has_event, event.uid):
             return  # the spool copy of an event the socket already delivered
         kind, prefix = self._row(event.event, event.detail, event.cc_version)
-        body, clean_title = await asyncio.gather(redacted(self.redactor, event.text if kind else None),
+        injected = injected_shape(event.text) if event.event == "UserPromptSubmit" else None
+        # A finished task's notification never becomes a row, so its up to 64 KB of output costs no gitleaks run.
+        written = event.text if kind and injected is not Injected.TASK else None
+        body, clean_title = await asyncio.gather(redacted(self.redactor, written),
                                                  self._title(event))
         if prefix is not None:
             body = f"{prefix}: {body}" if body else prefix
@@ -360,7 +376,7 @@ class Observer:
             source=source if isinstance(source, str) else None,
             resumed=RESUMED_NOTICE if source == "resume" else None, end_conversation=event.event == "SessionEnd",
             kind=kind, text=body or "", title=clean_title, reset_awaiting=event.event == "UserPromptSubmit",
-            wake_up=event.event == "UserPromptSubmit" and wake_up_shape(event.text),
+            injected=injected,
             take_reply=event.event == "Stop" and continued is None,
             reply_to=continued.prior if continued is not None else None,
             decide=decide, end_reason=reason if isinstance(reason, str) else None)

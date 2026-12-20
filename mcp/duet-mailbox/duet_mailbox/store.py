@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import enum
 import logging
 import os
 import sqlite3
@@ -26,6 +27,13 @@ RETENTION = timedelta(days=30)
 SESSION_STATES = ("idle", "working", "waiting_permission", "waiting_input", "ended", "lost")
 TERMINAL_STATES = ("ended", "lost")
 EVENT_KINDS = ("prompt", "result", "from_duet", "notice")
+
+
+class Injected(enum.Enum):
+    """A prompt Claude Code starts a turn with by itself (contracts/hook-socket.md §observe)."""
+
+    TASK = "task"  # a background agent or command ended; nothing in the journal stands behind it
+    WAKE_UP = "wake_up"  # a waiter's exit 2; `observe` ties it to the batch the waiter claimed
 
 
 @dataclasses.dataclass(frozen=True)
@@ -66,8 +74,8 @@ class Observation:
     text: str = ""
     title: str | None = None
     reset_awaiting: bool = False
-    # The prompt has the shape a waiter's exit 2 opens a turn with; `observe` ties it to a waiter batch.
-    wake_up: bool = False
+    # The prompt has the shape of a turn Claude Code starts by itself; `observe` decides whether it is one.
+    injected: Injected | None = None
     # The row answers the Duet message in sessions.awaiting_reply and clears it (a result that ends the turn).
     take_reply: bool = False
     # Set link instead: the Stop whose deliver claimed a new batch answers what was awaited before the claim.
@@ -466,10 +474,11 @@ class Store:
                         "VALUES (?, ?, ?, ?, 'notice', ?) ON CONFLICT (uid) DO NOTHING",
                         (f"resume:{obs.session}:{obs.conversation}", obs.session, obs.conversation, obs.at,
                          clip_text(f"{obs.resumed} {owner[0]}")))
-            # A wake-up is the batch its from_duet rows journal, not a turn of the author: no row, the link stays.
-            woken = obs.wake_up and self._waiter_turn(conn, obs.session, obs.at)
+            # Not a turn of the author: no row, the link stays. A wake-up is the batch its from_duet rows journal.
+            injected = obs.injected is Injected.TASK or (
+                obs.injected is Injected.WAKE_UP and self._waiter_turn(conn, obs.session, obs.at))
             event = None
-            if obs.kind is not None and not woken:
+            if obs.kind is not None and not injected:
                 # The upsert form, not INSERT OR IGNORE: that would also swallow a CHECK or NOT NULL violation.
                 cur = conn.execute(
                     "INSERT INTO events (uid, session, conversation, at, kind, text, reply_to) "
@@ -491,7 +500,7 @@ class Store:
             if obs.take_reply and current and event is not None:
                 conn.execute("UPDATE events SET reply_to = (SELECT awaiting_reply FROM sessions WHERE id = ?) "
                              "WHERE id = ?", (obs.session, event))
-            if ((obs.reset_awaiting and not woken) or obs.take_reply) and current:
+            if ((obs.reset_awaiting and not injected) or obs.take_reply) and current:
                 conn.execute("UPDATE sessions SET awaiting_reply = NULL WHERE id = ?", (obs.session,))
             return Observed(event, before, after, current)
 

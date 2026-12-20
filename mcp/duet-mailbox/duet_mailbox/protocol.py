@@ -86,6 +86,15 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+CLIP_MARK = "\n[усечено: исходно {} КБ]"
+_CLIPPED = re.compile(re.escape(CLIP_MARK).replace(re.escape("{}"), r"\d+") + r"\Z")
+
+
+def clipped(text: str) -> bool:
+    """`text` ends with the marker `clip_text` leaves, so whatever followed the cut is gone."""
+    return _CLIPPED.search(text) is not None
+
+
 def clip_text(text: str, limit: int = MAX_TEXT_BYTES) -> str:
     """`text` within `limit` UTF-8 bytes marker included, cut between words (FR-032, FR-010).
 
@@ -95,7 +104,7 @@ def clip_text(text: str, limit: int = MAX_TEXT_BYTES) -> str:
     data = text.encode("utf-8", "replace")  # a lone surrogate from a JSON escape has no UTF-8 form
     if len(data) <= limit:
         return data.decode("utf-8")
-    marker = f"\n[усечено: исходно {math.ceil(len(data) / 1024)} КБ]"
+    marker = CLIP_MARK.format(math.ceil(len(data) / 1024))
     room = max(limit - len(marker.encode("utf-8")), 0)
     head = data[:room].decode("utf-8", "ignore")
     # A cut inside a multi-byte character leaves the word incomplete, whatever follows the dropped bytes.
