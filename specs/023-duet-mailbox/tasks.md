@@ -282,7 +282,7 @@ Tests for User Story 3 ⚠️ — T032; implementation — T033.
 skip: true  # main session after the run: stops and starts the live launchd agent
 -->
 
-- [ ] T034 [US3] **Основная сессия.** Проверить деградацию по `quickstart.md` §6 на установленном почтовом ящике: `launchctl bootout gui/$(id -u)/local.claude.duet-mailbox`, ход в живой сессии без ошибок и без заметной задержки, строки в `spool/`; `launchctl bootstrap` → события простоя в `read_messages` за ≤ 1 мин, `spool/` пуст (SC-005); `python3 M/duetctl.py tunnel-off` → внешний вызов получает ошибку недоступности, журнал растёт.
+- [x] T034 [US3] **Основная сессия.** Проверить деградацию по `quickstart.md` §6 на установленном почтовом ящике: `launchctl bootout gui/$(id -u)/local.claude.duet-mailbox`, ход в живой сессии без ошибок и без заметной задержки, строки в `spool/`; `launchctl bootstrap` → события простоя в `read_messages` за ≤ 1 мин, `spool/` пуст (SC-005); `python3 M/duetctl.py tunnel-off` → внешний вызов получает ошибку недоступности, журнал растёт.
 
 **Checkpoint**: все три story работают независимо
 
@@ -310,8 +310,8 @@ tier: standard
 skip: true  # main session after the run: live system, the author's Duet account
 -->
 
-- [ ] T037 **Основная сессия.** Проверить SC-011 и FR-018: `git -C ~/.claude check-ignore -q duet-mailbox/mailbox.db` проходит; `git -C ~/.claude status --porcelain` не показывает ничего из каталога состояния; `python3 githooks/leakscan.py tree .` из `~/.claude` проходит без срабатываний (список алиасов и значения ключей — `githooks/README.md`); каждый коммит фичи прошёл `githooks/` без срабатываний.
-- [ ] T038 Приёмка по `quickstart.md` §3–§5 и §7 на установленной системе, основной сессией: обзор двух сессий под разными аккаунтами cswap, `claude -p` и субагент не попадают в журнал, `/clear` сохраняет имя (5 из 5), доставка (20 попыток: 0 повторов, 0 потерь), отказы `401`/`421`/`404`/`403`, вырезание секретов и `gitleaks` вне PATH. Connector в Duet добавляет автор: в своём терминале запускает `python3 M/duetctl.py rotate-token` (токен попадает в буфер обмена, не в вывод) и вставляет его как API key `Authorization: Bearer`; после этого — вопрос Duet «чем я занят». Сессия Claude Code не запускает `rotate-token` и не читает токен. Если вызовы Duet режет WAF, решение о фильтре по IP — за автором (spec §Assumptions).
+- [x] T037 **Основная сессия.** Проверить SC-011 и FR-018: `git -C ~/.claude check-ignore -q duet-mailbox/mailbox.db` проходит; `git -C ~/.claude status --porcelain` не показывает ничего из каталога состояния; `python3 githooks/leakscan.py tree .` из `~/.claude` проходит без срабатываний (список алиасов и значения ключей — `githooks/README.md`); каждый коммит фичи прошёл `githooks/` без срабатываний.
+- [x] T038 Приёмка по `quickstart.md` §3–§5 и §7 на установленной системе, основной сессией: обзор двух сессий под разными аккаунтами cswap, `claude -p` и субагент не попадают в журнал, `/clear` сохраняет имя (5 из 5), доставка (20 попыток: 0 повторов, 0 потерь), отказы `401`/`421`/`404`/`403`, вырезание секретов и `gitleaks` вне PATH. Connector в Duet добавляет автор: в своём терминале запускает `python3 M/duetctl.py rotate-token` (токен попадает в буфер обмена, не в вывод) и вставляет его как API key `Authorization: Bearer`; после этого — вопрос Duet «чем я занят». Сессия Claude Code не запускает `rotate-token` и не читает токен. Если вызовы Duet режет WAF, решение о фильтре по IP — за автором (spec §Assumptions).
 
 ---
 
@@ -647,3 +647,18 @@ decided: the `wait` op also builds the request and so reads the file, although i
 **Deviations from plan:**
 - Connector из T038 добавила основная сессия через Playwright, а не автор. Автор вошёл в Duet и запустил `rotate-token` у себя в терминале. Основная сессия вставила токен из буфера обмена в поле API key типа password. Значение токена в контекст не попало, наружу вернулась только длина (43). Отправка — `Authorization: Bearer`.
 - Проверено насквозь: Duet получил 7 инструментов ящика, вызов `list_sessions` из чата Duet вернул пять открытых сессий, `access_log` записал вызов с адреса из диапазона Anthropic. Сама приёмка T038 (§3–§5, §7) не делалась, T034 и T037 тоже.
+
+### main.step-5.2-6.2 — 2026-12-20
+**Completed steps:** 5.2, 6.2
+**Commits:** a1ba8b1, 97f0449
+**Deviations from plan:**
+- Приёмку провёл субагент через tmux-сессии на haiku и Playwright в чате Duet, а не основная сессия. Каждый вызов инструмента Duet разрешался кнопкой «Allow once».
+- Результат: PASS по SC-001/SC-002 (10 из 10 запусков под двумя профилями cswap, строка `prompt` через 0,21–0,22 с), FR-019 (`claude -p` и субагент в журнал не попали), SC-009 (`/clear` 5 из 5), SC-004 (20 `send`: доставлено один раз 20, повторов 0, потерь 0, ответ через 0,76–1,28 с), `session_not_running`, «чем я занят», SC-010 (вырезаны `github-pat` и `local-secret`, gitleaks вне PATH → `[не записано: ошибка фильтра секретов]`), SC-005 (ход при выключенном ящике 1,06–1,34 с против 1,01–1,07 с, spool пуст через 1 с после `bootstrap`), `tunnel-off` (вход 530, Duet «not connected», журнал растёт), T037 (`check-ignore`, `status --porcelain`, `leakscan tree` — чисто).
+- Не применимо: 403 от WAF (§5.2, §5.4) — принятый риск, `spec.md` Decision 2026-12-20.
+- `421` живьём не проверен, потому что нужен токен; его закрывает `tests/test_http.py` `test_foreign_host_is_421`. Ящик проверяет токен раньше `Host`, поэтому без токена чужой `Host` получает 401.
+- `quickstart.md` §4.3 переписан: простаивающей сессии Duet шлёт вызовы последовательно, и ожидатель забирает каждый сразу. Одна порция на три `send` получается только у сессии в работе (W01–W05).
+- `send` после восстановления входа не выполнен: у аккаунта Duet кончился 5-часовой лимит. Вызов `status` из Duet после восстановления прошёл, ожидатели переподключились к новому процессу.
+- Пока шла проверка §7, gitleaks был недоступен 2 минуты. Один настоящий `result` сессии автора за это время записан как `[не записано: ошибка фильтра секретов]`.
+**Tech debt / open questions:**
+- Найдены и исправлены: обёртка `<agent-message from="…">`, которой Claude Code возвращает отчёт фонового субагента, журналировалась как запрос автора (`a1ba8b1`). После `kickstart -k` старый процесс ящика оставался сиротой с `hook.sock`, потому что uvicorn без срока ждал соединения cloudflared (`97f0449`, `timeout_graceful_shutdown=2`).
+- Наблюдение без исправления: после каждого хода Duet один авторизованный MCP-запрос через cloudflared остаётся висеть. При остановке ящика он отменяется по сроку, и в `mailbox.log` пишется traceback `CancelledError`.
