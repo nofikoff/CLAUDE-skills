@@ -189,8 +189,8 @@ tier: standard
 skip: true  # main session after the run: settings.json is denied to subagents by scope_check.sh; install touches live launchd
 -->
 
-- [ ] T020 [US1] **Основная сессия.** Установить почтовый ящик локально: `python3 M/duetctl.py install --no-tunnel`, затем `python3 M/duetctl.py status`. Ожидается: сокет отвечает, права `0700`/`0600`, `git -C ~/.claude status --porcelain` пуст по каталогу состояния (`quickstart.md` §2).
-- [ ] T021 [US1] **Основная сессия.** Добавить в `settings.json` девять записей hooks из `contracts/settings-hooks.md` одной правкой Edit (FR-021); существующие записи не трогаются. Подкоманды `deliver` и `wait` к этому моменту выходят с кодом 0 (T008), а T031 меняет только `hook.py`, поэтому регистрация безопасна до US2, и вторая правка `settings.json` не нужна. Сразу после записи: `python3 -I ~/.claude/hooks/harness_selftest.py </dev/null` не сообщает `FAILED` (без `</dev/null` он ждёт вход hook на stdin), а новая сессия появляется в `list_sessions` за ≤ 5 с (SC-001). Сессии 2.1.336–2.1.352 записи новых событий не ломают (`research.md` R2).
+- [x] T020 [US1] **Основная сессия.** Установить почтовый ящик локально: `python3 M/duetctl.py install --no-tunnel`, затем `python3 M/duetctl.py status`. Ожидается: сокет отвечает, права `0700`/`0600`, `git -C ~/.claude status --porcelain` пуст по каталогу состояния (`quickstart.md` §2).
+- [x] T021 [US1] **Основная сессия.** Добавить в `settings.json` девять записей hooks из `contracts/settings-hooks.md` одной правкой Edit (FR-021); существующие записи не трогаются. Подкоманды `deliver` и `wait` к этому моменту выходят с кодом 0 (T008), а T031 меняет только `hook.py`, поэтому регистрация безопасна до US2, и вторая правка `settings.json` не нужна. Сразу после записи: `python3 -I ~/.claude/hooks/harness_selftest.py </dev/null` не сообщает `FAILED` (без `</dev/null` он ждёт вход hook на stdin), а новая сессия появляется в `list_sessions` за ≤ 5 с (SC-001). Сессии 2.1.336–2.1.352 записи новых событий не ломают (`research.md` R2).
 ### Step 3.4: Named tunnel in duetctl
 
 <!-- plan-meta:
@@ -625,3 +625,10 @@ decided: the `wait` op also builds the request and so reads the file, although i
 
 ### review — dispatch 17 (2026-12-20)
 `kind=review-fix agent=implementer tier=standard model=claude-sonnet-5-5 effort=xhigh turns=90 minutes=23.4 input=180 cache_write=396361 cache_read=25698356 output=133428`
+
+### main.step-3.3 — 2026-12-20
+**Completed steps:** 3.3
+**Commits:** 10ac8e9
+**Deviations from plan:**
+- Регистрация hooks ушла двумя правками Edit одного файла подряд, а не одной: записи `Stop` и `UserPromptSubmit` стоят ниже в `settings.json`. Между правками JSON был валиден, а `deliver` ещё не был зарегистрирован, поэтому ничего не доставлялось.
+- Проверка SC-001 на одноразовой tmux-сессии не прошла: `claude` в новом каталоге показал окно доверия к папке, и запрос ушёл в него. Живой путь подтвердила настоящая сессия автора: `prompt` и `result` в журнале, состояние `working`.
