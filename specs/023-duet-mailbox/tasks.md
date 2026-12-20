@@ -209,7 +209,7 @@ tier: strong
 skip: true  # main session after the run: Playwright in the author's Cloudflare account
 -->
 
-- [ ] T023 [US1] **Основная сессия, Playwright** (свой tab; аккаунт Cloudflare автора, профиль уже вошёл). Существующие tunnels не трогать.
+- [x] T023 [US1] **Основная сессия, Playwright** (свой tab; аккаунт Cloudflare автора, профиль уже вошёл). Существующие tunnels не трогать.
   1. `cloudflared tunnel login`: открыть напечатанный URL в Playwright и разрешить зону хоста почтового ящика.
   2. `cloudflared tunnel create duet-mailbox`, затем `cloudflared tunnel route dns duet-mailbox <host>`; после этого удалить `~/.cloudflared/cert.pem`: `tunnel run` нужен только файл credentials tunnel, а `cert.pem` управляет всеми tunnels аккаунта.
   3. В панели зоны проверить, сколько custom rules WAF допускает тариф и сколько занято. Места нет → стоп и вопрос автору. Есть → добавить правило `(http.host eq "<host>" and not ip.src in {160.79.104.0/21 153.61.208.0/20})` с действием Block (FR-014, `research.md` R8).
@@ -632,3 +632,12 @@ decided: the `wait` op also builds the request and so reads the file, although i
 **Deviations from plan:**
 - Регистрация hooks ушла двумя правками Edit одного файла подряд, а не одной: записи `Stop` и `UserPromptSubmit` стоят ниже в `settings.json`. Между правками JSON был валиден, а `deliver` ещё не был зарегистрирован, поэтому ничего не доставлялось.
 - Проверка SC-001 на одноразовой tmux-сессии не прошла: `claude` в новом каталоге показал окно доверия к папке, и запрос ушёл в него. Живой путь подтвердила настоящая сессия автора: `prompt` и `result` в журнале, состояние `working`.
+
+### main.step-3.5 — 2026-12-20
+**Completed steps:** 3.5
+**Commits:** —
+**Deviations from plan:**
+- Пункты 1–4 T023 выполнил субагент через Playwright, а не основная сессия: контекст основной сессии был занят. Tunnel `duet-mailbox` создан, DNS-запись указывает на него, `cert.pem` удалён, правило WAF добавлено (custom rules: было 2 из 5, стало 3 из 5). Существующие tunnels не тронуты. Изменения вне репозитория, поэтому коммитов у шага нет.
+- `duetctl status` пишет «WAF: НЕТ (ответил почтовый ящик, 401)», а не «на месте (403)». Причина — Allow по стране автора в IP access rules зоны, автор принял риск (`spec.md`, Decision 2026-12-20). Цепочка tunnel → почтовый ящик проверена так: `GET /other` → 404, `POST /duet` → 401 `Bearer` с `server: cloudflare`.
+**Tech debt / open questions:**
+- Закрыты хвосты review: строки 4 и 13 (`a2891d9`, `3da4e6d`), строка 14 (`342721e`), убрана метка аккаунта cswap (`ba4c7f0`, схема v4 применена на живом журнале 2026-12-20). `claude agents --json` замерен (`3e19975`): видит только свой `CLAUDE_CONFIG_DIR`, поэтому ящик на него не переходит.
