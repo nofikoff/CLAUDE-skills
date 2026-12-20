@@ -622,3 +622,6 @@ decided: the `wait` op also builds the request and so reads the file, although i
 
 ### S6 — dispatch 15 (2026-12-19)
 `kind=spec-verify agent=verifier model=claude-sonnet-5-5 effort=high turns=7 minutes=2.8 input=14 cache_write=41111 cache_read=188806 output=4807`
+
+### review — dispatch 17 (2026-12-20)
+`kind=review-fix agent=implementer tier=standard model=claude-sonnet-5-5 effort=xhigh turns=90 minutes=23.4 input=180 cache_write=396361 cache_read=25698356 output=133428`
