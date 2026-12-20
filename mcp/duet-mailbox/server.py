@@ -40,6 +40,9 @@ SPOOL_SECONDS = 60
 PURGE_SECONDS = 3600
 LOG_BYTES = 1 << 20
 LOG_BACKUPS = 3
+# Requests still open after SIGTERM are cancelled after this long. launchd kills the `uv` wrapper about 5 s after
+# SIGTERM; a server still draining then outlives it holding hook.sock, and every restart fails on it.
+SHUTDOWN_SECONDS = 2
 
 Job = Callable[[], Any]
 
@@ -187,7 +190,8 @@ def main() -> int:
         return 1
     mailbox = Mailbox(layout, settings)
     server = uvicorn.Server(uvicorn.Config(mailbox.app(), host="127.0.0.1", port=settings.port, log_config=None,
-                                           access_log=False, lifespan="on"))
+                                           access_log=False, lifespan="on",
+                                           timeout_graceful_shutdown=SHUTDOWN_SECONDS))
     server.run()
     return 0 if server.started else 1
 

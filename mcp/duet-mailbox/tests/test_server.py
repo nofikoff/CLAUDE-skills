@@ -465,6 +465,23 @@ class ProcessTest(unittest.TestCase):
         for path in (layout.logs / "mailbox.log", layout.db):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o077, 0, path)
 
+    def test_a_request_left_open_does_not_hold_the_stop(self):
+        """A request whose client never finishes it (two cloudflared connections, acceptance 2026-12-20) must not
+        stall SIGTERM: launchd kills the `uv` wrapper about 5 s after it, and a server still draining then outlives
+        it holding the hook socket, so every restart fails with «another mailbox answers»."""
+        proc, layout = self.start()
+        held = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(held.close)
+        held.sendall((f"POST /duet HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nAccept: {ACCEPT}\r\n"
+                      f"Content-Type: application/json\r\nAuthorization: Bearer {PROCESS_TOKEN}\r\n"
+                      "Content-Length: 1000\r\n\r\n{\"jsonrpc\"").encode())
+        time.sleep(0.5)  # the request cycle has started and waits for the rest of the body
+        started = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        self.assertIn(proc.wait(timeout=15), (0, -signal.SIGTERM))
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertFalse(os.path.lexists(layout.sock))
+
     def test_a_config_wider_than_0600_stops_the_start_with_the_reason(self):
         tmp = short_tmp()
         self.addCleanup(shutil.rmtree, str(tmp), True)
