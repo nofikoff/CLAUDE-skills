@@ -75,14 +75,6 @@ def claim(store: Store, session: int, *, by: str, at: str | None = None) -> Clai
     return store.claim(session, by=by, at=at)
 
 
-def apply_event(store: Store, session: int, event: str, detail: Mapping[str, Any] | None,
-                at: str) -> tuple[str, str]:
-    """Persist the transition `event` causes; (before, after)."""
-    reason = (detail or {}).get("reason") if event == "SessionEnd" else None
-    return store.transition(session, lambda current: next_state(current, event, detail), at=at,
-                            end_reason=reason if isinstance(reason, str) else None)
-
-
 def check_liveness(store: Store, *, at: str | None = None,
                    proc_start: Callable[[int], str | None] = ps_proc_start) -> list[int]:
     """Mark `lost` every live session whose process is gone or whose pid now runs another process (FR-004).

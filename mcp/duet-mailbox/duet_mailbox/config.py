@@ -136,25 +136,25 @@ class TokenReader:
 
     def __init__(self, path: Path):
         self.path = Path(path)
-        self.error: Optional[str] = None
         self._key: Optional[Tuple[int, int, int]] = None
         self._token: Optional[str] = None
 
     def __call__(self) -> Optional[str]:
+        # Why a file is refused is `duetctl status`'s to report: it checks the mode and reads the file itself.
         try:
             st = os.stat(self.path)
         except OSError:
-            self._key, self._token, self.error = None, None, f"{self.path} does not exist"
+            self._key, self._token = None, None
             return None
         key = (st.st_ino, st.st_mtime_ns, st.st_mode)
         if key != self._key:
             try:
                 settings, read_st = _read(self.path)
-            except ConfigError as exc:
-                self._key, self._token, self.error = key, None, str(exc)
+            except ConfigError:
+                self._key, self._token = key, None
                 return None
             self._key = (read_st.st_ino, read_st.st_mtime_ns, read_st.st_mode)
-            self._token, self.error = settings.token, None
+            self._token = settings.token
         return self._token
 
 

@@ -1,5 +1,6 @@
 """Session identity, names, states and liveness (data-model.md §sessions, §State transitions)."""
 import asyncio
+import dataclasses
 import hashlib
 import os
 import shutil
@@ -12,7 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from duet_mailbox import protocol, sessions  # noqa: E402
-from duet_mailbox.store import Store  # noqa: E402
+from duet_mailbox.intake import HookEvent, Observer  # noqa: E402
+from duet_mailbox.redact import Redactor  # noqa: E402
+from duet_mailbox.store import SessionRow, Store  # noqa: E402
 
 AT = "2026-12-18T21:00:00.000+00:00"
 LATER = "2026-12-18T21:05:00.000+00:00"
@@ -34,6 +37,18 @@ class SessionCase(unittest.TestCase):
 
     def ensure(self, pid=101, proc_start=START, cwd="/Users/x/proj", **kwargs):
         return sessions.ensure_session(self.store, pid=pid, proc_start=proc_start, cwd=cwd, at=AT, **kwargs)
+
+    def row(self, session: int) -> SessionRow:
+        columns = ", ".join(field.name for field in dataclasses.fields(SessionRow))
+        with self.store.reading() as conn:
+            return SessionRow(*conn.execute(f"SELECT {columns} FROM sessions WHERE id = ?", (session,)).fetchone())
+
+    def record(self, event, at, detail=None, pid=101, proc_start=START):
+        """One hook event through the path the `observe` handler runs; no text, so the filter is never asked."""
+        observer = Observer(self.store, Redactor(None, config=self.tmp / "gitleaks.toml", secrets_top=None))
+        asyncio.run(observer.record(HookEvent(
+            pid=pid, proc_start=proc_start, event=event, cwd="/Users/x/proj", at=at, uid=None, conversation=None,
+            cc_version=None, account=None, title=None, text=None, detail=detail or {})))
 
 
 class NameTest(SessionCase):
@@ -139,37 +154,38 @@ class TransitionTableTest(unittest.TestCase):
         self.check("working", "SomethingNew", None)
 
 
-class ApplyEventTest(SessionCase):
+class ObservedTransitionTest(SessionCase):
+    """The transition table as `Observer.record` persists it (Store.observe)."""
+
     def test_state_change_is_persisted_with_its_time(self):
         session, _ = self.ensure()
-        self.assertEqual(sessions.apply_event(self.store, session.id, "UserPromptSubmit", None, LATER),
-                         ("idle", "working"))
-        row = self.store.session(session.id)
+        self.record("UserPromptSubmit", LATER)
+        row = self.row(session.id)
         self.assertEqual((row.state, row.state_since, row.last_activity), ("working", LATER, LATER))
 
     def test_no_change_still_moves_last_activity_but_not_state_since(self):
         session, _ = self.ensure()
-        sessions.apply_event(self.store, session.id, "Stop", None, LATER)
-        row = self.store.session(session.id)
+        self.record("Stop", LATER)
+        row = self.row(session.id)
         self.assertEqual((row.state, row.state_since, row.last_activity), ("idle", AT, LATER))
 
     def test_an_older_event_does_not_move_last_activity_back(self):
         session, _ = self.ensure()
-        sessions.apply_event(self.store, session.id, "UserPromptSubmit", None, LATER)
-        sessions.apply_event(self.store, session.id, "Notification", {"notification_type": "x"}, AT)
-        self.assertEqual(self.store.session(session.id).last_activity, LATER)
+        self.record("UserPromptSubmit", LATER)
+        self.record("Notification", AT, {"notification_type": "x"})
+        self.assertEqual(self.row(session.id).last_activity, LATER)
 
     def test_end_records_time_and_reason(self):
         session, _ = self.ensure()
-        sessions.apply_event(self.store, session.id, "SessionEnd", {"reason": "logout"}, LATER)
-        row = self.store.session(session.id)
+        self.record("SessionEnd", LATER, {"reason": "logout"})
+        row = self.row(session.id)
         self.assertEqual((row.state, row.ended_at, row.end_reason), ("ended", LATER, "logout"))
 
     def test_clear_keeps_the_session_alive(self):
         session, _ = self.ensure()
-        sessions.apply_event(self.store, session.id, "UserPromptSubmit", None, AT)
-        sessions.apply_event(self.store, session.id, "SessionEnd", {"reason": "clear"}, LATER)
-        row = self.store.session(session.id)
+        self.record("UserPromptSubmit", AT)
+        self.record("SessionEnd", LATER, {"reason": "clear"})
+        row = self.row(session.id)
         self.assertEqual((row.state, row.ended_at), ("working", None))
 
 
@@ -187,9 +203,9 @@ class LivenessTest(SessionCase):
         reused, _ = self.ensure(pid=me, proc_start="Mon Jan  1 00:00:00 2001")
         lost = sessions.check_liveness(self.store, at=LATER)
         self.assertEqual(sorted(lost), sorted([dead.id, reused.id]))
-        self.assertEqual(self.store.session(live.id).state, "idle")
+        self.assertEqual(self.row(live.id).state, "idle")
         for session in (dead, reused):
-            row = self.store.session(session.id)
+            row = self.row(session.id)
             self.assertEqual((row.state, row.state_since, row.ended_at), ("lost", LATER, LATER))
 
     def test_whitespace_in_the_stored_start_time_does_not_matter(self):
@@ -197,13 +213,14 @@ class LivenessTest(SessionCase):
         padded = protocol.proc_start(me).replace(" ", "  ") + "  "
         session, _ = self.ensure(pid=me, proc_start=padded)
         self.assertEqual(sessions.check_liveness(self.store, at=LATER), [])
-        self.assertEqual(self.store.session(session.id).state, "idle")
+        self.assertEqual(self.row(session.id).state, "idle")
 
     def test_ended_sessions_are_not_checked(self):
-        session, _ = self.ensure(pid=dead_pid())
-        sessions.apply_event(self.store, session.id, "SessionEnd", {"reason": "logout"}, AT)
+        pid = dead_pid()
+        session, _ = self.ensure(pid=pid)
+        self.record("SessionEnd", AT, {"reason": "logout"}, pid=pid)
         self.assertEqual(sessions.check_liveness(self.store, at=LATER), [])
-        self.assertEqual(self.store.session(session.id).state, "ended")
+        self.assertEqual(self.row(session.id).state, "ended")
 
     def test_a_failing_ps_marks_nothing_lost(self):
         session, _ = self.ensure(pid=dead_pid())
@@ -213,7 +230,7 @@ class LivenessTest(SessionCase):
 
         with self.assertLogs("duet_mailbox.sessions", level="WARNING"):
             self.assertEqual(sessions.check_liveness(self.store, at=LATER, proc_start=broken), [])
-        self.assertEqual(self.store.session(session.id).state, "idle")
+        self.assertEqual(self.row(session.id).state, "idle")
 
 
 if __name__ == "__main__":

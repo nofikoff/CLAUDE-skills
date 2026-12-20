@@ -391,10 +391,6 @@ class Store:
                 raise StoreError(f"session {pid} was neither inserted nor found")
             return row, cur.rowcount == 1
 
-    def session(self, session: int) -> SessionRow | None:
-        with self._lock:
-            return self._session_where(self._conn, "id = ?", (session,))
-
     def live_sessions(self) -> list[SessionRow]:
         with self._lock:
             rows = self._conn.execute(

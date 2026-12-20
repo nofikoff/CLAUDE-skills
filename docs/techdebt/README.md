@@ -34,7 +34,6 @@
 - [2026-11-09 — quick review оставляет гипотезы ADR и spec непроверенными ниже лимита](2026-11-09-review2-unchecked-requirement-hypotheses.md) — у источников 3–4 есть потолок без пола: quick 2026-11-04 проверил 0 из 11 совпавших ADR; закрывается полом в `hypotheses.md` §Limits и отказом `render`.
 - [2026-11-09 — `/landing audit` ни разу не запускал PSI и GA4 через браузер на реальной странице](2026-11-09-landing-audit-psi-and-browser-ga4-never-run.md) — аудиты есть только на nx-p, где GA4 шёл через `analytics-mcp`, а ключа PSI нет; закрывается приёмкой на example.com.
 
-- [2026-12-20 — duet-mailbox: `apply_event`, `Store.session()` и `TokenReader.error` достижимы только из тестов](2026-12-20-duet-mailbox-test-only-code.md) — тесты переходов проверяют код, которого в работе нет; перенос на `Observer.record`.
 - [2026-12-20 — duet-mailbox: живость и имя сессии из `ps lstart` и недокументированного файла](2026-12-20-duet-mailbox-claude-agents-json-liveness.md) — `claude agents --json` по словам автора даёт `pid`, `status`, `name`, `startedAt`; формат ещё не проверен.
 - [2026-12-20 — duet-mailbox: нет собственного предела подряд идущих `block` на Stop](2026-12-20-duet-mailbox-stop-block-cap.md) — единственная защита — `stop_hook_active`; предел Claude Code (8) сбрасывается и настраивается.
 

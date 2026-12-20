@@ -197,7 +197,8 @@ class LifespanTest(MailboxCase):
                                          cwd="/tmp/proj", at=protocol.utc_now())
         job = dict((name, fn) for _, name, fn in mailbox.scheduler.jobs)["liveness"]
         job()
-        self.assertEqual(mailbox.store.session(row.id).state, "lost")
+        with mailbox.store.reading() as conn:
+            self.assertEqual(conn.execute("SELECT state FROM sessions WHERE id = ?", (row.id,)).fetchone(), ("lost",))
 
     def until(self, predicate, what):
         deadline = time.monotonic() + 10

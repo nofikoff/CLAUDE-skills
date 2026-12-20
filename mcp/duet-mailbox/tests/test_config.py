@@ -156,7 +156,6 @@ class TokenReaderTest(unittest.TestCase):
         self.assertEqual(reader(), "old")
         os.chmod(self.path, 0o644)
         self.assertIsNone(reader())
-        self.assertIn("0644", reader.error)
 
     def test_a_missing_file_authorises_nothing(self):
         reader = config.token_reader(self.path)

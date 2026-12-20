@@ -1,4 +1,5 @@
 """Tools for Duet (contracts/duet-tools.md, FR-003, FR-005–FR-009, FR-017, FR-020, FR-023, FR-029, FR-030)."""
+import dataclasses
 import json
 import secrets
 import shutil
@@ -16,7 +17,7 @@ from mcp.server import MCPServer  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
 from duet_mailbox import VERSION, config, http, sessions  # noqa: E402
-from duet_mailbox.store import Store  # noqa: E402
+from duet_mailbox.store import SessionRow, Store  # noqa: E402
 from duet_mailbox.tools import DESCRIPTIONS, ToolFailure, Tools, register  # noqa: E402
 
 NOW = datetime(2026, 12, 18, 21, 0, tzinfo=timezone.utc)
@@ -48,7 +49,9 @@ class ToolsCase(unittest.TestCase):
                                          at=when, title=title, account=account)
         if state != "idle":
             self.store.transition(row.id, lambda current: state, at=when, end_reason="logout")
-        return self.store.session(row.id)
+        columns = ", ".join(field.name for field in dataclasses.fields(SessionRow))
+        with self.store.reading() as conn:
+            return SessionRow(*conn.execute(f"SELECT {columns} FROM sessions WHERE id = ?", (row.id,)).fetchone())
 
     def event(self, session, text="текст", kind="prompt", when=at(20, 30), reply_to=None):
         return self.store.add_event(session=session.id if session else None, kind=kind, text=text, at=when,
