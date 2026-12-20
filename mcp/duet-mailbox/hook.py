@@ -31,8 +31,6 @@ DETAIL_FIELDS = ("source", "reason", "notification_type")
 # Answers after which the event goes to the spool. The mailbox drops a repeated uid, so spooling an event it
 # may already hold costs nothing, while a lost one is gone. A waiter retries after them instead.
 SPOOL_ON = ("write_failed", "internal")
-# One origin frame for both paths into the session (FR-008, research.md R4).
-FRAME = "Сообщение автора через Duet:"
 WAIT_FIELDS = ("v", "pid", "proc_start", "session_id", "cwd", "at", "cc_version")
 # Below the `timeout: 86400` of the registration, so the waiter leaves on its own (contracts/hook-socket.md §wait).
 WAIT_DEADLINE = 86000.0
@@ -249,11 +247,11 @@ def spool(layout, request, protocol):
         os.close(fd)
 
 
-def framed(answer):
+def framed(answer, protocol):
     """The text a batch reaches the session with, or None when the answer carries no message."""
     messages = answer.get("messages")
     texts = [item["text"] for item in messages or () if isinstance(item, dict) and isinstance(item.get("text"), str)]
-    return FRAME + "\n" + "\n\n".join(texts) if texts else None
+    return protocol.FRAME + "\n" + "\n\n".join(texts) if texts else None
 
 
 def observe(layout, request, environ, protocol):
@@ -277,7 +275,7 @@ def deliver(layout, request, hook_input, environ, protocol, stdout):
     if answer.get("error"):
         note(environ, "deliver", "mailbox answered %s" % answer["error"])
         return 0
-    reason = framed(answer)
+    reason = framed(answer, protocol)
     if reason is not None:
         stdout.write(encoded({"decision": "block", "reason": reason}))
         stdout.flush()
@@ -378,7 +376,7 @@ def wait(layout, request, pid, start, environ, protocol, stderr):
                 while watch.pause(pause_until - time.monotonic()) and time.monotonic() < pause_until:
                     pass
                 continue
-            reason = framed(answer)
+            reason = framed(answer, protocol)
             if reason is not None:
                 stderr.write((reason + "\n").encode("utf-8"))
                 stderr.flush()

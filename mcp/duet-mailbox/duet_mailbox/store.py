@@ -66,6 +66,8 @@ class Observation:
     text: str = ""
     title: str | None = None
     reset_awaiting: bool = False
+    # The prompt has the shape a waiter's exit 2 opens a turn with; `observe` ties it to a waiter batch.
+    wake_up: bool = False
     # The row answers the Duet message in sessions.awaiting_reply and clears it (a result that ends the turn).
     take_reply: bool = False
     # Set link instead: the Stop whose deliver claimed a new batch answers what was awaited before the claim.
@@ -464,8 +466,10 @@ class Store:
                         "VALUES (?, ?, ?, ?, 'notice', ?) ON CONFLICT (uid) DO NOTHING",
                         (f"resume:{obs.session}:{obs.conversation}", obs.session, obs.conversation, obs.at,
                          clip_text(f"{obs.resumed} {owner[0]}")))
+            # A wake-up is the batch its from_duet rows journal, not a turn of the author: no row, the link stays.
+            woken = obs.wake_up and self._waiter_turn(conn, obs.session, obs.at)
             event = None
-            if obs.kind is not None:
+            if obs.kind is not None and not woken:
                 # The upsert form, not INSERT OR IGNORE: that would also swallow a CHECK or NOT NULL violation.
                 cur = conn.execute(
                     "INSERT INTO events (uid, session, conversation, at, kind, text, reply_to) "
@@ -487,9 +491,23 @@ class Store:
             if obs.take_reply and current and event is not None:
                 conn.execute("UPDATE events SET reply_to = (SELECT awaiting_reply FROM sessions WHERE id = ?) "
                              "WHERE id = ?", (obs.session, event))
-            if (obs.reset_awaiting or obs.take_reply) and current:
+            if ((obs.reset_awaiting and not woken) or obs.take_reply) and current:
                 conn.execute("UPDATE sessions SET awaiting_reply = NULL WHERE id = ?", (obs.session,))
             return Observed(event, before, after, current)
+
+    @staticmethod
+    def _waiter_turn(conn: sqlite3.Connection, session: int, at: str) -> bool:
+        """A waiter claimed a batch of `session` at or before `at`, and no result of the session lies in between.
+
+        A pure function of the journal at `at`: the spool copy of the same prompt, which leaves no row to be
+        deduplicated by, gets the same answer, and a prompt after the woken turn has ended gets none.
+        """
+        claimed = conn.execute("SELECT max(claimed_at) FROM messages WHERE session = ? AND claimed_by = 'waiter' "
+                               "AND status = 'delivered' AND claimed_at <= ?", (session, at)).fetchone()[0]
+        if claimed is None:
+            return False
+        return conn.execute("SELECT 1 FROM events WHERE session = ? AND kind = 'result' AND at > ? AND at < ? "
+                            "LIMIT 1", (session, claimed, at)).fetchone() is None
 
     def has_event(self, uid: str) -> bool:
         with self._lock:

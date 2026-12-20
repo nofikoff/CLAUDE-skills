@@ -1201,5 +1201,76 @@ class WaitTest(DeliveryCase):
         self.assertEqual(await asyncio.wait_for(answer, 5), {"cancel": True})
 
 
+FRAME = "Сообщение автора через Duet:"
+
+
+def wake_up(stderr: str, label: str = "Stop") -> str:
+    """The prompt Claude Code 2.1.353 starts a turn with after an asyncRewake hook exits 2 (probe of 2026-12-20)."""
+    return ("<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\n"
+            f'Stop hook blocking error from command "{label}": {stderr}\n</system-reminder>')
+
+
+class WakeUpPromptTest(DeliveryCase):
+    """The turn a waiter's exit 2 starts opens with a UserPromptSubmit that carries the batch, not the author."""
+
+    async def woken(self, text="проверь сборку"):
+        """An idle session whose waiter has just taken `text`; the id of its message."""
+        await self.observe("SessionStart", when=at(1))
+        answer, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        message = self.send(text)["message_id"]
+        await asyncio.wait_for(answer, 5)
+        await self.delivery.settle()
+        return message
+
+    async def test_the_wake_up_prompt_leaves_no_row_and_the_result_answers_the_batch(self):
+        message = await self.woken()
+        for label in ("Stop", "SessionStart:startup"):  # the waiter of Stop and of SessionStart
+            with self.subTest(label=label):
+                await self.observe("UserPromptSubmit", when=utc_now(), text=wake_up(FRAME + "\nпроверь сборку\n",
+                                                                                   label))
+                self.assertEqual(self.session()[2::3], ("working", message))
+        self.assertEqual(await self.deliver("сборка зелёная", when=utc_now()), {"messages": []})
+        await self.delivery.settle()
+        self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None),
+                                          ("result", "сборка зелёная", message)])
+        self.assertEqual(self.session()[2::3], ("idle", None))
+
+    async def test_the_spool_copy_of_the_wake_up_prompt_adds_nothing(self):
+        message = await self.woken()
+        when = utc_now()
+        for _ in range(2):
+            await self.observe("UserPromptSubmit", when=when, uid="wake-1", text=wake_up(FRAME + "\nпроверь сборку\n"))
+        await self.deliver("сделано", when=utc_now())
+        await self.delivery.settle()
+        self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None), ("result", "сделано", message)])
+
+    async def test_the_author_typing_the_frame_starts_the_authors_turn(self):
+        await self.woken()
+        await self.observe("UserPromptSubmit", when=utc_now(), text=FRAME + "\nпроверь сборку")
+        self.assertEqual(self.journal()[-1], ("prompt", FRAME + "\nпроверь сборку", None))
+        self.assertEqual(self.session()[2::3], ("working", None))
+
+    async def test_a_wake_up_shape_without_a_waiter_batch_is_the_authors_prompt(self):
+        await self.observe("UserPromptSubmit", when=at(1), text="запрос автора")
+        self.send("забрал конец хода")
+        await self.deliver("ответ", when=at(2))  # a `stop` claim: its block reason starts no prompt
+        await self.delivery.settle()
+        text = wake_up(FRAME + "\nзабрал конец хода\n")
+        await self.observe("UserPromptSubmit", when=utc_now(), text=text)
+        self.assertEqual(self.journal()[-1], ("prompt", text, None))
+        self.assertIsNone(self.session()[5])
+
+    async def test_a_wake_up_shape_after_the_woken_turn_ended_is_the_authors_prompt(self):
+        message = await self.woken()
+        await self.observe("UserPromptSubmit", when=utc_now(), text=wake_up(FRAME + "\nпроверь сборку\n"))
+        await self.deliver("сделано", when=utc_now())
+        await self.delivery.settle()
+        text = wake_up(FRAME + "\nпроверь сборку\n")
+        await self.observe("UserPromptSubmit", when=utc_now(), text=text)
+        self.assertEqual(self.journal(), [("from_duet", "проверь сборку", None), ("result", "сделано", message),
+                                          ("prompt", text, None)])
+
+
 if __name__ == "__main__":
     unittest.main()

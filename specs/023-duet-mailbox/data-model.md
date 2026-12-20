@@ -18,7 +18,7 @@ SQLite в `~/.claude/duet-mailbox/mailbox.db`, режим WAL. Пишет и ч�
 | `state_since` | text | ISO 8601 |
 | `last_activity` | text | время последнего события |
 | `ended_at`, `end_reason` | text null | |
-| `awaiting_reply` | fk → `messages.id` null | последнее сообщение порции Duet, доставленной сессии; следующий `result` получает его в `reply_to` и сбрасывает поле; `UserPromptSubmit` тоже сбрасывает — ход, начатый автором, не ответ на Duet (FR-008) |
+| `awaiting_reply` | fk → `messages.id` null | последнее сообщение порции Duet, доставленной сессии; следующий `result` получает его в `reply_to` и сбрасывает поле; `UserPromptSubmit` тоже сбрасывает — ход, начатый автором, не ответ на Duet (FR-008). Не сбрасывает пробуждение ожидателя: запрос, которым выход с кодом 2 начинает ход (`contracts/hook-socket.md` §wait) |
 
 ### `conversations` — разговор внутри сессии
 
@@ -36,7 +36,7 @@ SQLite в `~/.claude/duet-mailbox/mailbox.db`, режим WAL. Пишет и ч�
 | Column | Type | Rule |
 |---|---|---|
 | `id` | integer pk | монотонный; курсор Duet — по нему |
-| `uid` | text null, unique | `uid` события от hook: копия, пришедшая и по сокету, и из spool, записывается один раз (`INSERT … ON CONFLICT (uid) DO NOTHING`, не `INSERT OR IGNORE`: тот проглотил бы и нарушение `CHECK`). Строки без `uid` — `from_duet` и служебные `notice`. События без строки журнала (`SessionStart`, `SessionEnd`, `Interrupt`) не дедуплицируются: вторая копия не новее состояния, которое поставила первая |
+| `uid` | text null, unique | `uid` события от hook: копия, пришедшая и по сокету, и из spool, записывается один раз (`INSERT … ON CONFLICT (uid) DO NOTHING`, не `INSERT OR IGNORE`: тот проглотил бы и нарушение `CHECK`). Строки без `uid` — `from_duet` и служебные `notice`. События без строки журнала (`SessionStart`, `SessionEnd`, `Interrupt`, пробуждение ожидателя) не дедуплицируются: вторая копия не новее состояния, которое поставила первая, а пробуждение правило §wait узнаёт и во второй копии |
 | `session` | fk → `sessions.id` null | null только у `notice` уровня почтового ящика: замена повреждённой базы, ошибка записи |
 | `conversation` | fk → `conversations.session_id` null | |
 | `at` | text | время события у hook, не время приёма (spool приходит позже) |

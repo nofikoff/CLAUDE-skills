@@ -19,6 +19,9 @@ SPOOL_ROTATE_BYTES = 512 * 1024
 PS = "/bin/ps"
 PS_ENV = {"LC_ALL": "C", "TZ": "UTC"}
 PS_TIMEOUT = 2.0
+# One origin frame for both paths into the session (FR-008, research.md R4); the mailbox finds it again in the
+# prompt a waiter's exit 2 opens the next turn with (contracts/hook-socket.md §wait).
+FRAME = "Сообщение автора через Duet:"
 
 
 class ProcessCheckError(Exception):

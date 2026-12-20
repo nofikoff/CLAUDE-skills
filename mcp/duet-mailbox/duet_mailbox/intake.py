@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import socket
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import SUPPORTED_PROTOCOLS, sessions
-from .protocol import utc_now
+from .protocol import FRAME, utc_now
 from .redact import NOT_RECORDED, RedactionError, Redactor
 from .store import TERMINAL_STATES, Claim, Observation, Store, StoreWriteError
 
@@ -261,6 +262,14 @@ RESUMED_NOTICE = "возобновлён разговор сессии"
 # failed API call end its turn without a Stop, so the waiter from before it is the only one the session has
 # (contracts/hook-socket.md §wait).
 _CANCELLING = "SessionEnd"
+# How Claude Code (2.1.353, measured 2026-12-20) wraps an asyncRewake hook's stderr into the prompt of the turn its
+# exit 2 starts: a task notification holding this line, the waiter's frame right after the colon.
+_WAKE_UP_LINE = re.compile(r'^Stop hook blocking error from command "[^"\n]*": ' + re.escape(FRAME) + r"$", re.M)
+
+
+def wake_up_shape(text: str | None) -> bool:
+    """The prompt looks like a waiter's wake-up; `Store.observe` decides whether a waiter batch stands behind it."""
+    return text is not None and text.startswith("<task-notification>") and _WAKE_UP_LINE.search(text) is not None
 
 
 class Observer:
@@ -351,6 +360,7 @@ class Observer:
             source=source if isinstance(source, str) else None,
             resumed=RESUMED_NOTICE if source == "resume" else None, end_conversation=event.event == "SessionEnd",
             kind=kind, text=body or "", title=clean_title, reset_awaiting=event.event == "UserPromptSubmit",
+            wake_up=event.event == "UserPromptSubmit" and wake_up_shape(event.text),
             take_reply=event.event == "Stop" and continued is None,
             reply_to=continued.prior if continued is not None else None,
             decide=decide, end_reason=reason if isinstance(reason, str) else None)
