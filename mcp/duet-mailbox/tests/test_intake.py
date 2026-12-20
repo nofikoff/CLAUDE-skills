@@ -386,14 +386,15 @@ class ObserveTest(ObserveCase):
         await self.observe("UserPromptSubmit", when=at(2), text="ход автора")
         self.assertIsNone(self.session()[5])
 
-    async def test_prompt_and_end_cancel_the_waiter_of_the_session(self):
+    async def test_only_an_end_cancels_the_waiter_of_the_session(self):
         await self.observe("SessionStart", when=at(1))
         session = self.session()[0]
         await self.observe("Stop", when=at(2), text="ответ")
-        self.assertEqual(self.cancelled, [])
         await self.observe("UserPromptSubmit", when=at(3), text="ход")
-        await self.observe("SessionEnd", when=at(4), detail={"reason": "clear"})
-        self.assertEqual(self.cancelled, [(session, at(3)), (session, at(4))])
+        await self.observe("Interrupt", when=at(4))
+        self.assertEqual(self.cancelled, [])
+        await self.observe("SessionEnd", when=at(5), detail={"reason": "clear"})
+        self.assertEqual(self.cancelled, [(session, at(5))])
 
     async def test_title_is_kept_and_follows_renames(self):
         await self.observe("SessionStart", when=at(1), title=None)
@@ -955,15 +956,20 @@ class WaitTest(DeliveryCase):
         self.assertEqual(await asyncio.wait_for(first, 5), {"superseded": True})
         self.assertFalse(second.done())
 
-    async def test_a_waiter_older_than_the_last_prompt_is_refused_and_not_kept(self):
+    async def test_a_waiter_older_than_the_last_prompt_reconnects_dormant(self):
+        # The mailbox restarted mid-turn: the waiter of the previous Stop comes back while the turn runs.
         await self.observe("SessionStart", when=at(1))
         await self.observe("UserPromptSubmit", when=at(5), text="ход")
-        stale, _ = await self.open_wait(when=at(3))
-        self.assertEqual(await asyncio.wait_for(stale, 5), {"cancel": True})
-        self.assertEqual(self.delivery.waiting, frozenset())
-        message = self.send("не ему")["message_id"]
+        dormant, _ = await self.open_wait(when=at(3))
+        await self.waiting()
+        sent = self.send("после хода")
+        self.assertEqual(sent["delivery"], "turn_end")
         await self.delivery.settle()
-        self.assertEqual(self.messages(), [(message, "queued", None)])
+        self.assertFalse(dormant.done())
+        self.assertEqual(self.messages(), [(sent["message_id"], "queued", None)])
+        await self.observe("Interrupt", when=at(6))
+        self.assertEqual(await asyncio.wait_for(dormant, 5),
+                         {"messages": [{"id": sent["message_id"], "text": "после хода"}]})
 
     async def test_a_waiter_older_than_the_end_of_a_conversation_is_refused(self):
         await self.observe("SessionStart", when=at(1))
@@ -994,14 +1000,55 @@ class WaitTest(DeliveryCase):
         self.assertFalse(current.done())
         self.assertEqual(len(self.delivery.waiting), 1)
 
-    async def test_a_prompt_and_an_end_cancel_the_waiter(self):
+    async def test_an_end_of_the_conversation_cancels_the_waiter(self):
         await self.observe("SessionStart", when=at(1))
-        for minute, event, detail in ((3, "UserPromptSubmit", {}), (5, "SessionEnd", {"reason": "clear"})):
-            with self.subTest(event=event):
-                answer, _ = await self.open_wait(when=at(minute - 1))
-                await self.waiting()
-                await self.observe(event, when=at(minute), text="x", detail=detail)
-                self.assertEqual(await asyncio.wait_for(answer, 5), {"cancel": True})
+        answer, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        await self.observe("SessionEnd", when=at(3), detail={"reason": "clear"})
+        self.assertEqual(await asyncio.wait_for(answer, 5), {"cancel": True})
+
+    async def test_a_prompt_leaves_the_waiter_dormant_and_a_send_waits_for_the_turn(self):
+        await self.observe("SessionStart", when=at(1))
+        answer, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        await self.observe("UserPromptSubmit", when=at(3), text="ход")
+        sent = self.send("в ходу")
+        self.assertEqual((sent["session_state"], sent["delivery"]), ("working", "turn_end"))
+        await self.delivery.settle()
+        await asyncio.sleep(0.1)
+        self.assertFalse(answer.done())  # never an exit 2 into a running turn
+        self.assertEqual(self.messages(), [(sent["message_id"], "queued", None)])
+        self.assertEqual(self.delivery.waiting, frozenset({self.session()[0]}))
+
+    async def test_a_turn_ended_by_an_interrupt_or_an_api_error_wakes_through_the_dormant_waiter(self):
+        # Esc and a failed API call end the turn without a Stop, so no new waiter starts: the one from before the
+        # prompt is what is left (measured on Claude Code 2.1.353: it outlives the prompt and both endings).
+        for pid, ending in ((4242, "Interrupt"), (4343, "StopFailure")):
+            with self.subTest(ending=ending):
+                conversation = f"conv-{pid}"
+                await self.observe("SessionStart", when=at(1), pid=pid, session_id=conversation)
+                answer, _ = await self.open_wait(when=at(2), pid=pid, session_id=conversation)
+                await self.waiting(pid)
+                await self.observe("UserPromptSubmit", when=at(3), text="ход", pid=pid, session_id=conversation)
+                await self.observe(ending, when=at(4), pid=pid, session_id=conversation)
+                sent = self.send("после прерывания", pid=pid)
+                self.assertEqual((sent["session_state"], sent["delivery"]), ("idle", "waiter"))
+                self.assertEqual(await asyncio.wait_for(answer, 5),
+                                 {"messages": [{"id": sent["message_id"], "text": "после прерывания"}]})
+                await self.delivery.settle()
+                self.assertEqual(self.rows("SELECT status, claimed_by FROM messages WHERE id = ?",
+                                           (sent["message_id"],)), [("delivered", "waiter")])
+                self.assertEqual(self.session(pid)[2::3], ("working", sent["message_id"]))
+
+    async def test_a_queue_left_by_a_working_session_goes_to_the_dormant_waiter_at_the_interrupt(self):
+        await self.observe("SessionStart", when=at(1))
+        answer, _ = await self.open_wait(when=at(2))
+        await self.waiting()
+        await self.observe("UserPromptSubmit", when=at(3), text="ход")
+        message = self.send("пока шёл ход")["message_id"]
+        await self.observe("Interrupt", when=at(4))
+        self.assertEqual(await asyncio.wait_for(answer, 5),
+                         {"messages": [{"id": message, "text": "пока шёл ход"}]})
 
     async def test_a_waiter_started_after_the_event_is_not_cancelled_by_it(self):
         await self.observe("SessionStart", when=at(1))

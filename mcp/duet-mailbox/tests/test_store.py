@@ -456,8 +456,8 @@ class UnclaimTest(StoreCase):
         self.assertEqual(self.state()[0], "ended")
 
 
-class TurnBoundaryTest(StoreCase):
-    """The latest prompt or end of a conversation: a waiter older than it belongs to a turn that is over."""
+class ConversationEndTest(StoreCase):
+    """The latest end of a conversation: a waiter older than it belongs to a conversation that is over."""
 
     def setUp(self):
         super().setUp()
@@ -467,25 +467,23 @@ class TurnBoundaryTest(StoreCase):
     def moment(self, minute):
         return f"2026-12-18T21:{minute:02d}:00.000+00:00"
 
-    def test_none_while_the_session_has_had_neither(self):
-        self.store.add_event(session=self.session, kind="result", text="ответ", at=self.moment(5))
-        self.assertIsNone(self.store.last_turn_boundary(self.session))
-
-    def test_the_latest_prompt_counts_whatever_the_order_of_writing(self):
-        self.store.add_event(session=self.session, kind="prompt", text="поздний", at=self.moment(9))
-        self.store.add_event(session=self.session, kind="prompt", text="ранний", at=self.moment(3))
-        self.assertEqual(self.store.last_turn_boundary(self.session), self.moment(9))
-
-    def test_the_end_of_a_conversation_counts_when_it_is_later(self):
-        self.store.add_event(session=self.session, kind="prompt", text="запрос", at=self.moment(3))
-        self.store.observe(Observation(session=self.session, at=self.moment(7), conversation="conv-1",
+    def end(self, session, conversation, minute):
+        self.store.observe(Observation(session=session, at=self.moment(minute), conversation=conversation,
                                        end_conversation=True))
-        self.assertEqual(self.store.last_turn_boundary(self.session), self.moment(7))
+
+    def test_none_while_no_conversation_has_ended_whatever_the_prompts(self):
+        self.store.add_event(session=self.session, kind="prompt", text="запрос", at=self.moment(5))
+        self.assertIsNone(self.store.last_conversation_end(self.session))
+
+    def test_the_latest_end_counts_whatever_the_order_of_writing(self):
+        self.end(self.session, "conv-2", 9)
+        self.end(self.session, "conv-1", 3)
+        self.assertEqual(self.store.last_conversation_end(self.session), self.moment(9))
 
     def test_another_session_does_not_count(self):
         other = add_session(self.path, pid=202, name="proj-other")
-        self.store.add_event(session=other, kind="prompt", text="чужой", at=self.moment(9))
-        self.assertIsNone(self.store.last_turn_boundary(self.session))
+        self.end(other, "conv-other", 9)
+        self.assertIsNone(self.store.last_conversation_end(self.session))
 
 
 class PurgeTest(StoreCase):

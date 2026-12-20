@@ -574,17 +574,14 @@ class Store:
                          (claim.prior, session, ids[-1]))
             return status
 
-    def last_turn_boundary(self, session: int) -> str | None:
-        """The latest `at` of a prompt or of the end of a conversation of `session`; None when it has had neither.
+    def last_conversation_end(self, session: int) -> str | None:
+        """The latest end of a conversation of `session`; None when none has ended.
 
-        A waiter started before it belongs to a turn that is over (contracts/hook-socket.md §wait).
+        A waiter started before it belongs to a conversation that is over (contracts/hook-socket.md §wait).
         """
         with self._lock:
-            return self._conn.execute(
-                "SELECT max(boundary) FROM ("
-                "SELECT max(at) AS boundary FROM events WHERE session = ? AND kind = 'prompt' "
-                "UNION ALL SELECT max(ended_at) FROM conversations WHERE session = ?)",
-                (session, session)).fetchone()[0]
+            return self._conn.execute("SELECT max(ended_at) FROM conversations WHERE session = ?",
+                                      (session,)).fetchone()[0]
 
     def add_from_duet(self, session: int, *, at: str, conversation: str | None,
                       messages: Iterable[tuple[int, str]]) -> list[int]:

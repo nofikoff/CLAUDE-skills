@@ -258,8 +258,10 @@ KNOWN_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Inte
 FAILED_TURN = "ход завершился сбоем"
 # Start of the notice a /resume in a new process leaves; the earlier session's name follows (store.Observation).
 RESUMED_NOTICE = "возобновлён разговор сессии"
-# Events after which a waiter started before them has nothing left to wake (contracts/hook-socket.md §wait).
-_CANCELLING = ("UserPromptSubmit", "SessionEnd")
+# The one event after which a waiter started before it has nothing left to wake. A prompt is not one: Esc and a
+# failed API call end its turn without a Stop, so the waiter from before it is the only one the session has
+# (contracts/hook-socket.md §wait).
+_CANCELLING = "SessionEnd"
 
 
 class Observer:
@@ -277,7 +279,7 @@ class Observer:
         # (pid, proc_start) -> (digest of the title as sent, the title filtered): the hook sends the title with
         # every event and it rarely changes. A digest, so the cache never holds a raw title that carried a secret.
         self._titles: dict[tuple[int, str], tuple[bytes, str]] = {}
-        # (session, at): a prompt or an end of the conversation at `at` ends the waiter started before it.
+        # (session, at): an end of the conversation at `at` ends the waiter started before it.
         self.cancel = cancel
         # (session): the session has just become idle, so its queue may go to its waiter.
         self.idle = idle
@@ -356,7 +358,7 @@ class Observer:
         observed = await asyncio.to_thread(self.store.observe, observation)
         if observed is None or not observed.current:
             return
-        if self.cancel is not None and event.event in _CANCELLING:
+        if self.cancel is not None and event.event == _CANCELLING:
             self.cancel(session.id, event.at)
         if self.stranded is not None and observed.after in TERMINAL_STATES and observed.before not in TERMINAL_STATES:
             self.stranded()
@@ -383,9 +385,11 @@ class Delivery:
     """`deliver` and `wait` (contracts/hook-socket.md): Duet messages reach a session at the end of its turn or
     wake it when idle, each at most once (FR-008).
 
-    Waiters live in memory, one per session (FR-024); of two the later `at` stays. One lock orders a waiter's
-    start, its cancel and a claim for it, so a batch claimed for a waiter goes to that waiter. Writes that follow
-    an answer (the Stop's result, the `from_duet` rows) run as tasks that `close()` waits for.
+    Waiters live in memory, one per session (FR-024); of two the later `at` stays. A waiter stays through the
+    turns that follow it and takes a batch only while its session is idle, since the claim for it requires
+    `idle`: a running turn never gets an exit 2. One lock orders a waiter's start, its cancel and a claim for it,
+    so a batch claimed for a waiter goes to that waiter. Writes that follow an answer (the Stop's result, the
+    `from_duet` rows) run as tasks that `close()` waits for.
 
     The queue table holds a message's text as sent only while it is queued and, after the claim, until the filtered
     text is written: with the `from_duet` row for a delivered message, by `scrub` for the rest (FR-010).
@@ -430,11 +434,13 @@ class Delivery:
                 await self._journal(session, claim, event.conversation, await texts)
 
     async def wait(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Held until the session's queue goes to it, a newer waiter replaces it, or a prompt or an end cancels it.
+        """Held until the session's queue goes to it, a newer waiter replaces it, or an end of the conversation
+        cancels it.
 
         The hook repeats a `wait` with its original `at` after every reconnect, so the order of arrival says
-        nothing about which turn a waiter belongs to; `at` does. A waiter older than the one held, or than the
-        session's last prompt or end, is a leftover of an earlier turn and is not registered.
+        nothing about which waiter is newer; `at` does. A waiter older than the one held is not registered, nor
+        one older than the end of the session's last conversation. One older than a prompt is: a turn that ends in
+        Esc or an API error starts no new waiter.
         """
         pid = _field(request, "pid", int)
         proc_start = _field(request, "proc_start", str)
@@ -451,9 +457,9 @@ class Delivery:
             previous = self._waiters.get(session.id)
             if previous is not None and previous.at > at:
                 return {"superseded": True}
-            # Read under the lock: a prompt recorded after this read finds the waiter registered and cancels it.
-            boundary = await asyncio.to_thread(self.store.last_turn_boundary, session.id)
-            if boundary is not None and at < boundary:
+            # Read under the lock: an end recorded after this read finds the waiter registered and cancels it.
+            ended = await asyncio.to_thread(self.store.last_conversation_end, session.id)
+            if ended is not None and at < ended:
                 return {"cancel": True}
             self._waiters[session.id] = waiter
         if previous is not None:
@@ -485,7 +491,7 @@ class Delivery:
         await self._journal(session, claim, waiter.conversation, await self._redacted(claim))
 
     def cancel(self, session: int, at: str) -> None:
-        """Observer callback: a prompt or an end of the conversation at `at` (contracts/hook-socket.md §wait)."""
+        """Observer callback: an end of the conversation at `at` (contracts/hook-socket.md §wait)."""
         self._spawn(self._cancel(session, at))
 
     async def _cancel(self, session: int, at: str) -> None:
