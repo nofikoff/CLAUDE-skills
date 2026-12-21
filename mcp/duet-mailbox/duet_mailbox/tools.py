@@ -36,6 +36,10 @@ SNIPPET_TOKENS = 32  # FTS5 counts tokens, not characters; the cut to 300 charac
 # SC-008 limits the tool payload, the dict, measured as `json.dumps(..., ensure_ascii=False)` writes it. The HTTP
 # body is longer: the SDK sends the payload twice, as `content` text and as `structuredContent`.
 SEARCH_BUDGET = 4000
+DIGEST_WINDOW = timedelta(hours=24)
+DIGEST_PROMPTS = 3
+DIGEST_RESULT_LIMIT = 1000  # a prompt gets half: the result is what tells done from not done
+DIGEST_BUDGET = 30000  # same measure as SEARCH_BUDGET; ten sessions of 3×500 + 1000 characters fit uncut
 SEND_LIMIT = 8000
 RATE_LIMIT = 30
 RATE_WINDOW = timedelta(seconds=60)
@@ -103,6 +107,34 @@ def _search_answer(heads: list[dict[str, Any]], snippets: list[str], total: int)
     if fits(answer):
         return answer
     fitting, overflowing = 0, SNIPPET_LIMIT  # the answer only grows with the cap
+    while overflowing - fitting > 1:
+        middle = (fitting + overflowing) // 2
+        if fits(build(middle)):
+            fitting = middle
+        else:
+            overflowing = middle
+    return build(fitting)
+
+
+def _digest_answer(since: str, heads: list[dict[str, Any]], prompts: list[list[str]], results: list[str | None],
+                   notices: list[dict[str, Any]]) -> dict[str, Any]:
+    """Results cut to one common length, prompts to half of it: the longest, up to DIGEST_RESULT_LIMIT, in budget.
+
+    Searched on the JSON text as `_search_answer` does; a night too busy even for empty texts keeps them empty.
+    """
+    def build(cap: int) -> dict[str, Any]:
+        sessions = [dict(head, prompts=[_clip(text, cap // 2) for text in asked],
+                         last_result=None if result is None else _clip(result, cap))
+                    for head, asked, result in zip(heads, prompts, results)]
+        return {"since": since, "sessions": sessions, "notices": notices}
+
+    def fits(answer: dict[str, Any]) -> bool:
+        return len(json.dumps(answer, ensure_ascii=False)) <= DIGEST_BUDGET
+
+    answer = build(DIGEST_RESULT_LIMIT)
+    if fits(answer):
+        return answer
+    fitting, overflowing = 0, DIGEST_RESULT_LIMIT
     while overflowing - fitting > 1:
         middle = (fitting + overflowing) // 2
         if fits(build(middle)):
@@ -291,6 +323,34 @@ class Tools:
         keys = ("id", "session", "at", "kind")
         return _search_answer([dict(zip(keys, row[:4])) for row in rows], [row[4] for row in rows], total)
 
+    def digest(self, since: str | None = None) -> dict[str, Any]:
+        """What each session did since `since` (default the last day): its latest prompts and its latest result.
+
+        Read-only: the cursor of read_messages stays put, so a morning report does not mark the day's events read.
+        """
+        bound = _bound(since, "since", end=False)[0] if since is not None else _iso(self.now() - DIGEST_WINDOW)
+        with self.store.reading() as conn:
+            # A live session quiet in the window is still open work: it stays, with no events (FR-033).
+            groups = conn.execute(
+                "SELECT s.id, s.name, s.title, s.cwd, s.state, s.state_since, s.last_activity, count(e.id) "
+                "FROM sessions s LEFT JOIN events e ON e.session = s.id AND e.at >= ? GROUP BY s.id "
+                f"HAVING s.state NOT IN ({_TERMINAL}) OR count(e.id) > 0 "
+                f"ORDER BY s.state IN ({_TERMINAL}), max(e.id) IS NULL, max(e.id) DESC, s.last_activity DESC",
+                (bound,)).fetchall()
+            heads, prompts, results = [], [], []
+            for session_id, *fields, events in groups:
+                heads.append(dict(zip(("name", "title", "cwd", "state", "state_since", "last_activity"), fields),
+                                  events=events))
+                rows = conn.execute("SELECT text FROM events WHERE session = ? AND kind = 'prompt' AND at >= ? "
+                                    "ORDER BY id DESC LIMIT ?", (session_id, bound, DIGEST_PROMPTS)).fetchall()
+                prompts.append([text for (text,) in reversed(rows)])
+                result = conn.execute("SELECT text FROM events WHERE session = ? AND kind = 'result' AND at >= ? "
+                                      "ORDER BY id DESC LIMIT 1", (session_id, bound)).fetchone()
+                results.append(result[0] if result else None)
+            notices = conn.execute("SELECT id, at, kind, text, reply_to FROM events WHERE session IS NULL "
+                                   "AND at >= ? ORDER BY id DESC LIMIT ?", (bound, READ_LIMIT)).fetchall()
+        return _digest_answer(bound, heads, prompts, results, [_event(row) for row in reversed(notices)])
+
     def _spool_bytes(self) -> int:
         try:
             return sum(entry.stat().st_size for entry in os.scandir(self.spool) if entry.is_file())
@@ -311,6 +371,15 @@ class Tools:
         self.store.log_access(**row)
 
 
+# Without them Duet answered «что у меня в Claude Code» from another source while this connector was enabled
+# (2026-12-21): the instructions name the mailbox as the source for those questions.
+INSTRUCTIONS = ("Почтовый ящик — журнал всех интерактивных сессий Claude Code автора на его Mac; каждая сессия "
+                "попадает сюда сама. На вопросы о Claude Code автора — какие сессии открыты, что сейчас делает или "
+                "имплементирует сессия, на чём она остановилась, что ответила — отвечай по этому ящику "
+                "(list_sessions, read_messages, session_activity, search). Для утренней сводки и для вопроса «что "
+                "сделано в Claude Code» — один вызов digest за последние сутки: по нему видно, что завершено, что "
+                "в работе и что ждёт решения автора. Написать в сессию — send.")
+
 DESCRIPTIONS = {
     "list_sessions": "Сессии Claude Code автора на этом Mac: имя, имя сессии в Claude Code, каталог, состояние "
                      "(idle, working, waiting_permission, waiting_input, ended, lost), последняя активность, число "
@@ -330,6 +399,14 @@ DESCRIPTIONS = {
               "session — имя сессии; since и until — дата YYYY-MM-DD или время ISO 8601. До 10 совпадений, новые "
               "первыми, фрагмент до 300 символов, а когда ответ длиннее 4000 символов — все фрагменты короче "
               "поровну, обрезка отмечена «…»; total — сколько совпадений всего.",
+    "digest": "Итоги сессий Claude Code за период, одним вызовом — для утренней сводки и отчёта «что сделано». "
+              "since — дата YYYY-MM-DD или время ISO 8601, по умолчанию последние 24 часа. Все открытые сессии и "
+              "завершённые с событиями за период, сначала открытые: имя, имя сессии в Claude Code, каталог, "
+              "состояние (waiting_permission, waiting_input — ждёт автора), last_activity, число событий за период "
+              "(0 — открыта, но давно без работы), prompts — до 3 последних запросов автора, last_result — "
+              "последний ответ Claude, обычно итог работы (null — ответа за период не было). Тексты до 1000 символов "
+              "у ответа и 500 у запроса; при длинной ночи все укорачиваются поровну, обрезка отмечена «…». notices — "
+              "пометки самого ящика за период. Курсор read_messages не сдвигает.",
     "status": "Состояние почтового ящика: версия, время последнего события, сессии по состояниям, объём "
               "отложенных событий (spool_bytes), число событий журнала, время последнего внешнего вызова, "
               "последняя ошибка записи журнала.",
@@ -386,6 +463,10 @@ def register(mcp: MCPServer, tools: Tools) -> None:
     async def search(ctx: Context, query: str, session: str | None = None, since: str | None = None,
                      until: str | None = None) -> dict[str, Any]:
         return await run(ctx, "search", session, tools.search, query, session, since, until)
+
+    @mcp.tool(description=DESCRIPTIONS["digest"])
+    async def digest(ctx: Context, since: str | None = None) -> dict[str, Any]:
+        return await run(ctx, "digest", None, tools.digest, since)
 
     @mcp.tool(description=DESCRIPTIONS["status"])
     async def status(ctx: Context) -> dict[str, Any]:

@@ -274,6 +274,13 @@ class RequestTest(HookCase):
         # cswap switches accounts inside a running session, so the config directory describes no session.
         self.assertNotIn("account", request)
 
+    def test_cwd_is_the_directory_the_session_started_in(self):
+        moved = dict(prompt(), cwd="/Users/x/proj/mobile/docs/_local/reports")
+        self.assertEqual(self.observe(moved, CLAUDE_PROJECT_DIR="/Users/x/proj")["cwd"], "/Users/x/proj")
+
+    def test_without_a_project_dir_the_input_cwd_is_kept(self):
+        self.assertEqual(self.observe(prompt(), CLAUDE_PROJECT_DIR="")["cwd"], "/Users/x/proj")
+
     def test_each_event_carries_its_own_uid(self):
         box = self.mailbox()
         for _ in range(2):

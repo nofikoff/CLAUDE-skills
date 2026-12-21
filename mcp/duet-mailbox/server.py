@@ -29,6 +29,7 @@ from starlette.applications import Starlette  # noqa: E402
 
 from duet_mailbox import VERSION, config, http, redact, sessions, tools  # noqa: E402
 from duet_mailbox.intake import Delivery, Intake  # noqa: E402
+from duet_mailbox.protocol import ProcessCheckError  # noqa: E402
 from duet_mailbox.spool import SpoolIntake  # noqa: E402
 from duet_mailbox.store import Store  # noqa: E402
 
@@ -89,9 +90,11 @@ class Scheduler:
 class Mailbox:
     """Everything one mailbox process holds; `app()` is what uvicorn serves, its lifespan opens the rest."""
 
-    def __init__(self, layout: config.Paths, settings: config.Config, *, repo: Path = REPO):
+    def __init__(self, layout: config.Paths, settings: config.Config, *, repo: Path = REPO,
+                 scan: Callable[[], list[sessions.Running]] | None = None):
         self.layout = layout
         self.settings = settings
+        self.scan = scan or (lambda: sessions.scan_processes(config.claude_sessions_dir()))
         self.store: Store | None = None
         self.delivery: Delivery | None = None  # needs the running loop: made in lifespan
         self.intake = Intake(layout.sock)
@@ -101,11 +104,12 @@ class Mailbox:
         self.redactor = redact.Redactor(settings.gitleaks, config=repo / ".gitleaks.toml", secrets_top=repo)
         self.scheduler = Scheduler()
         self.scheduler.every(LIVENESS_SECONDS, self.check_liveness, name="liveness")
+        self.scheduler.every(LIVENESS_SECONDS, self.discover, name="discover")
         # At start it cuts what a stopped mailbox left in the queue table; later it retries a pass that failed.
         self.scheduler.every(SCRUB_SECONDS, self.scrub, name="scrub")
         self.scheduler.every(SPOOL_SECONDS, self.take_spool, name="spool")
         self.scheduler.every(PURGE_SECONDS, self.purge, name="purge")
-        self.mcp = MCPServer("duet-mailbox", version=VERSION)
+        self.mcp = MCPServer("duet-mailbox", version=VERSION, instructions=tools.INSTRUCTIONS)
         self.tools = tools.Tools(lambda: self.store, spool=layout.spool, wake=self.wake, waiting=self.waiting)
         tools.register(self.mcp, self.tools)
 
@@ -122,6 +126,16 @@ class Mailbox:
             log.info("sessions lost: %s", lost)
             if self.delivery is not None:  # what was queued for them is now undelivered, as sent
                 self.delivery.scrub_soon()
+
+    def discover(self) -> None:
+        try:
+            running = self.scan()
+        except ProcessCheckError as exc:  # ps itself failed: nothing is known, nothing is created
+            log.warning("live sessions not scanned: %s", exc)
+            return
+        created = sessions.discover(self.store, running)
+        if created:
+            log.info("sessions found among processes: %s", created)
 
     async def scrub(self) -> None:
         await self.delivery.scrub()

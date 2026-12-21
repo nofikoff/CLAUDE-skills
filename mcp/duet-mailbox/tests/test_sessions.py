@@ -2,6 +2,7 @@
 import asyncio
 import dataclasses
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -231,6 +232,102 @@ class LivenessTest(SessionCase):
         with self.assertLogs("duet_mailbox.sessions", level="WARNING"):
             self.assertEqual(sessions.check_liveness(self.store, at=LATER, proc_start=broken), [])
         self.assertEqual(self.row(session.id).state, "idle")
+
+
+class ScanTest(unittest.TestCase):
+    """Live Claude Code processes found in memory, before any hook event of theirs (FR-033)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="duet-scan-"))
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.procs = {}  # pid -> (tty, start, args)
+        self.cwds = {}
+
+    def proc(self, pid, *, tty="ttys001", start=START, args="claude --dangerously-skip-permissions", cwd=None):
+        self.procs[pid] = (tty, start, args)
+        if cwd is not None:
+            self.cwds[pid] = cwd
+
+    def file(self, pid, **fields):
+        body = {"pid": pid, "procStart": START, "kind": "interactive", "entrypoint": "cli",
+                "cwd": "/Users/x/proj", "name": "Лендинг", "updatedAt": 1796389936897}
+        body.update(fields)
+        (self.dir / f"{pid}.json").write_text(json.dumps(body), encoding="utf-8")
+
+    def scan(self):
+        return sessions.scan_processes(
+            self.dir, claude_pids=lambda: {pid: tty for pid, (tty, _, _) in self.procs.items()},
+            proc_start=lambda pid: self.procs[pid][1], args_of=lambda pid: self.procs[pid][2],
+            cwd_of=lambda pid: self.cwds.get(pid))
+
+    def test_an_interactive_session_file_gives_cwd_title_and_last_update(self):
+        self.proc(201)
+        self.file(201)
+        [found] = self.scan()
+        self.assertEqual((found.pid, found.proc_start, found.cwd, found.title, found.updated_at),
+                         (201, START, "/Users/x/proj", "Лендинг", "2026-12-04T13:12:16.897+00:00"))
+
+    def test_a_headless_or_sdk_session_is_not_the_authors(self):
+        for pid, fields in ((202, {"kind": "print"}), (203, {"entrypoint": "sdk-ts"})):
+            self.proc(pid)
+            self.file(pid, **fields)
+        self.assertEqual(self.scan(), [])
+
+    def test_without_a_file_the_process_itself_answers(self):
+        self.proc(204, cwd="/Users/x/other")
+        [found] = self.scan()
+        self.assertEqual((found.cwd, found.title, found.updated_at), ("/Users/x/other", None, None))
+
+    def test_a_file_of_an_earlier_process_on_the_same_pid_is_ignored(self):
+        self.proc(205, cwd="/Users/x/now")
+        self.file(205, procStart="Mon Jan  1 00:00:00 2001", cwd="/Users/x/then", kind="print")
+        [found] = self.scan()
+        self.assertEqual((found.cwd, found.title), ("/Users/x/now", None))
+
+    def test_without_a_file_no_terminal_or_print_mode_is_not_the_authors(self):
+        self.proc(206, tty="??", cwd="/a")
+        self.proc(207, args="claude -p hello", cwd="/a")
+        self.proc(208, args="claude --print --output-format json", cwd="/a")
+        self.assertEqual(self.scan(), [])
+
+    def test_a_process_gone_meanwhile_or_without_a_cwd_is_skipped(self):
+        self.proc(209, start=None, cwd="/a")
+        self.proc(210)
+        self.assertEqual(self.scan(), [])
+
+    def test_a_broken_file_falls_back_to_the_process(self):
+        self.proc(211, cwd="/Users/x/proj")
+        (self.dir / "211.json").write_text("{not json", encoding="utf-8")
+        self.assertEqual([found.cwd for found in self.scan()], ["/Users/x/proj"])
+
+    def test_the_real_ps_finds_no_claude_among_test_processes_without_failing(self):
+        pids = sessions.claude_pids()
+        self.assertNotIn(os.getpid(), pids)
+
+
+class DiscoverTest(SessionCase):
+    def running(self, pid=301, **fields):
+        base = dict(pid=pid, proc_start=START, cwd="/Users/x/work-crm", title="work-crm-a0",
+                    updated_at="2026-12-04T13:12:16.897+00:00")
+        base.update(fields)
+        return sessions.Running(**base)
+
+    def test_an_unknown_live_session_is_created_idle_at_its_last_update(self):
+        [created] = sessions.discover(self.store, [self.running()], at=LATER)
+        row = self.row(created)
+        self.assertEqual((row.state, row.cwd, row.title, row.last_activity),
+                         ("idle", "/Users/x/work-crm", "work-crm-a0",
+                          "2026-12-04T13:12:16.897+00:00"))
+        self.assertTrue(row.name.startswith("work-crm-"))
+
+    def test_without_an_update_time_now_is_used(self):
+        [created] = sessions.discover(self.store, [self.running(updated_at=None)], at=LATER)
+        self.assertEqual(self.row(created).last_activity, LATER)
+
+    def test_a_known_session_is_left_as_it_is(self):
+        known, _ = self.ensure(pid=301, cwd="/Users/x/reports")
+        self.assertEqual(sessions.discover(self.store, [self.running()], at=LATER), [])
+        self.assertEqual((self.row(known.id).name, self.row(known.id).cwd), (known.name, "/Users/x/reports"))
 
 
 if __name__ == "__main__":

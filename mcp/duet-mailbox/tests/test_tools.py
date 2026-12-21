@@ -18,7 +18,7 @@ from starlette.testclient import TestClient  # noqa: E402
 
 from duet_mailbox import VERSION, config, http, sessions  # noqa: E402
 from duet_mailbox.store import SessionRow, Store  # noqa: E402
-from duet_mailbox.tools import DESCRIPTIONS, ToolFailure, Tools, register  # noqa: E402
+from duet_mailbox.tools import DESCRIPTIONS, DIGEST_BUDGET, ToolFailure, Tools, register  # noqa: E402
 
 NOW = datetime(2026, 12, 18, 21, 0, tzinfo=timezone.utc)
 PUBLIC_HOST = "duet-mailbox.example.com"
@@ -499,6 +499,84 @@ class UndeliveredTest(ToolsCase):
         self.assertNotIn("undelivered", self.tools.read_messages())
 
 
+class DigestTest(ToolsCase):
+    def test_a_session_of_the_last_day_shows_its_latest_prompts_and_result(self):
+        session = self.session("/a/proj", state="working", title="Пакет 064")
+        self.event(session, "вчерашний запрос", when=at(20, 0, day=17))
+        for minute, text in ((1, "первый"), (2, "второй"), (3, "третий"), (4, "четвёртый")):
+            self.event(session, text, when=at(20, minute))
+        self.event(session, "старый итог", kind="result", when=at(20, 5))
+        self.event(session, "закоммичено, тесты зелёные", kind="result", when=at(20, 6))
+        [item] = self.tools.digest()["sessions"]
+        self.assertEqual(item["prompts"], ["второй", "третий", "четвёртый"])
+        self.assertEqual(item["last_result"], "закоммичено, тесты зелёные")
+        self.assertEqual(item["events"], 6)
+        self.assertEqual((item["name"], item["title"], item["cwd"], item["state"]),
+                         (session.name, "Пакет 064", "/a/proj", "working"))
+
+    def test_an_ended_session_quiet_in_the_window_is_left_out(self):
+        quiet, busy = self.session("/a/quiet", state="ended"), self.session("/a/busy")
+        self.event(quiet, "давно", when=at(19, 0, day=17))
+        self.event(busy, "сегодня")
+        self.assertEqual([item["name"] for item in self.tools.digest()["sessions"]], [busy.name])
+
+    def test_a_live_session_quiet_in_the_window_still_counts_as_open_work(self):
+        busy = self.session("/a/busy")
+        self.event(busy, "сегодня")
+        quiet = self.session("/a/quiet", when=at(13, 12, day=4), title="Лендинг")
+        items = {item["name"]: item for item in self.tools.digest()["sessions"]}
+        self.assertEqual(list(items), [busy.name, quiet.name])
+        self.assertEqual((items[quiet.name]["events"], items[quiet.name]["prompts"], items[quiet.name]["last_result"],
+                          items[quiet.name]["last_activity"]), (0, [], None, at(13, 12, day=4)))
+
+    def test_live_sessions_come_before_ended_ones(self):
+        ended = self.session("/a/ended", state="ended")
+        live = self.session("/a/live")
+        self.event(live, "раньше", when=at(19))
+        self.event(ended, "позже", when=at(20))
+        self.assertEqual([item["name"] for item in self.tools.digest()["sessions"]], [live.name, ended.name])
+
+    def test_since_takes_a_date_and_refuses_garbage(self):
+        session = self.session(state="ended")
+        self.event(session, "позавчера", when=at(12, 0, day=16))
+        self.assertEqual(self.tools.digest()["sessions"], [])
+        self.assertEqual(len(self.tools.digest(since="2026-12-15")["sessions"]), 1)
+        self.assert_failure("bad_date", self.tools.digest, since="вчера")
+
+    def test_the_read_cursor_is_left_alone(self):
+        self.event(self.session())
+        self.tools.digest()
+        self.assertEqual(self.tools.list_sessions()["sessions"][0]["unread"], 1)
+
+    def test_a_session_without_a_result_has_none(self):
+        self.event(self.session(), "в работе")
+        self.assertIsNone(self.tools.digest()["sessions"][0]["last_result"])
+
+    def test_notices_of_the_window_come_along(self):
+        self.event(None, "база журнала заменена", kind="notice")
+        self.assertEqual([notice["text"] for notice in self.tools.digest()["notices"]], ["база журнала заменена"])
+
+    def test_a_long_night_is_cut_to_the_budget(self):
+        for n in range(30):
+            session = self.session(f"/a/p{n}")  # 30 × (3×1400 + 2000) characters: about six budgets
+            for minute in range(3):
+                self.event(session, "запрос " * 200, when=at(20, minute))
+            self.event(session, "итог " * 400, kind="result", when=at(20, 10))
+        answer = self.tools.digest()
+        self.assertLessEqual(len(json.dumps(answer, ensure_ascii=False)), DIGEST_BUDGET)
+        self.assertEqual(len(answer["sessions"]), 30)
+        self.assertTrue(answer["sessions"][0]["last_result"].endswith("…"))
+
+    def test_ten_full_sessions_are_not_cut(self):
+        for n in range(10):
+            session = self.session(f"/Users/x/PhpstormProjects/project-{n}", title="Пакет 064-org-manager-layer")
+            for minute in range(3):
+                self.event(session, "к" * 500, when=at(20, minute))
+            self.event(session, "и" * 1000, kind="result", when=at(20, 10))
+        for item in self.tools.digest()["sessions"]:
+            self.assertEqual((item["prompts"], item["last_result"]), (["к" * 500] * 3, "и" * 1000))
+
+
 class AccessLogTest(ToolsCase):
     """Through the MCP layer, as Duet calls it: every call leaves one access_log row and no text."""
 
@@ -555,7 +633,7 @@ class AccessLogTest(ToolsCase):
                                                                  "Authorization": "Bearer tok"})
         listed = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
         self.assertTrue({"list_sessions", "read_messages", "session_activity", "get_message", "search", "status",
-                         "send"} <= set(listed))
+                         "send", "digest"} <= set(listed))
         self.assertTrue(all(tool["description"] for tool in listed.values()))
         self.assertIn(DICTATION_RULE, listed["send"]["description"])
 
@@ -567,6 +645,11 @@ class AccessLogTest(ToolsCase):
         self.assertEqual(result["structuredContent"]["status"], "queued")
         self.assertEqual(self.log(), [("send", session.name, len("приватное поручение"), "160.79.104.10", "ok")])
         self.assertNotIn("приватное", repr(self.rows("SELECT * FROM access_log")))
+
+    def test_digest_is_logged_with_its_since(self):
+        result = self.call("digest", {"since": "2026-12-18"})
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(self.log(), [("digest", None, None, None, "ok")])
 
     def test_structured_answers(self):
         self.session()

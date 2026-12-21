@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 from starlette.testclient import TestClient  # noqa: E402
 
 import server  # noqa: E402
-from duet_mailbox import PROTOCOL_VERSION, config, protocol, redact, sessions  # noqa: E402
+from duet_mailbox import PROTOCOL_VERSION, config, protocol, redact, sessions, tools  # noqa: E402
 from duet_mailbox.store import SCHEMA_VERSION  # noqa: E402
 
 ACCEPT = "application/json, text/event-stream"
@@ -61,6 +61,12 @@ def ask_socket(path: Path, request: dict) -> dict:
         return json.loads(data)
     finally:
         conn.close()
+
+
+def make_mailbox(*args, **kwargs) -> server.Mailbox:
+    """A Mailbox that finds no live sessions: the real scan would bring the Claude Code sessions of this Mac in."""
+    kwargs.setdefault("scan", list)
+    return server.Mailbox(*args, **kwargs)
 
 
 def rpc(method: str, params: dict = None) -> dict:
@@ -170,7 +176,7 @@ class MailboxCase(unittest.TestCase):
 
 class LifespanTest(MailboxCase):
     def test_store_socket_and_http_come_up_together(self):
-        mailbox = server.Mailbox(self.layout, self.settings)
+        mailbox = make_mailbox(self.layout, self.settings)
         client = self.client(mailbox)
         self.assertEqual(mailbox.store.schema_version(), SCHEMA_VERSION)
         self.assertEqual(stat.S_IMODE(self.layout.sock.stat().st_mode), 0o600)
@@ -180,8 +186,38 @@ class LifespanTest(MailboxCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(client.post("/duet", json=rpc("tools/list"), headers={"Accept": ACCEPT}).status_code, 401)
 
+    def test_initialize_routes_claude_code_questions_to_the_mailbox(self):
+        client = self.client(make_mailbox(self.layout, self.settings))
+        params = {"protocolVersion": "2025-06-18", "capabilities": {},
+                  "clientInfo": {"name": "duet-test", "version": "0"}}
+        response = client.post("/duet", json=rpc("initialize", params),
+                               headers={"Accept": ACCEPT, "Authorization": "Bearer tok"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["result"]["instructions"], tools.INSTRUCTIONS)
+        self.assertIn("list_sessions", tools.INSTRUCTIONS)
+
+    def test_live_sessions_are_looked_for_every_minute(self):
+        found = [sessions.Running(pid=4242, proc_start="Fri Dec  4 13:12:16 2026", cwd="/Users/x/HubSpot",
+                                  title="hubspot", updated_at=None)]
+        mailbox = make_mailbox(self.layout, self.settings, scan=lambda: found)
+        self.assertIn((60, "discover"), [(interval, name) for interval, name, _ in mailbox.scheduler.jobs])
+        self.client(mailbox)
+        job = dict((name, fn) for _, name, fn in mailbox.scheduler.jobs)["discover"]
+        job()
+        self.assertEqual([(row.pid, row.title) for row in mailbox.store.live_sessions()], [(4242, "hubspot")])
+
+    def test_a_failing_ps_creates_no_session(self):
+        def broken():
+            raise protocol.ProcessCheckError("ps failed")
+
+        mailbox = make_mailbox(self.layout, self.settings, scan=broken)
+        self.client(mailbox)
+        with self.assertLogs("duet_mailbox.server", level="WARNING"):
+            mailbox.discover()
+        self.assertEqual(mailbox.store.live_sessions(), [])
+
     def test_shutdown_removes_the_socket_and_closes_the_store(self):
-        mailbox = server.Mailbox(self.layout, self.settings)
+        mailbox = make_mailbox(self.layout, self.settings)
         with TestClient(mailbox.app(), base_url="http://127.0.0.1:8932"):
             self.assertTrue(self.layout.sock.exists())
         self.assertFalse(os.path.lexists(self.layout.sock))
@@ -189,7 +225,7 @@ class LifespanTest(MailboxCase):
             mailbox.store.schema_version()
 
     def test_liveness_is_scheduled_every_minute_and_marks_a_dead_session_lost(self):
-        mailbox = server.Mailbox(self.layout, self.settings)
+        mailbox = make_mailbox(self.layout, self.settings)
         self.assertIn((60, "liveness"), [(interval, name) for interval, name, _ in mailbox.scheduler.jobs])
         self.client(mailbox)
         child = subprocess.Popen(["/usr/bin/true"])
@@ -209,7 +245,7 @@ class LifespanTest(MailboxCase):
 
     def test_a_lost_session_has_its_queue_cut_right_after_the_liveness_pass(self):
         token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
-        mailbox = server.Mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
+        mailbox = make_mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
         jobs = {name: fn for _, name, fn in mailbox.scheduler.jobs}
         self.client(mailbox)
         child = subprocess.Popen(["/usr/bin/true"])
@@ -224,14 +260,14 @@ class LifespanTest(MailboxCase):
 
     def test_the_text_a_stopped_mailbox_left_in_the_queue_table_is_cut_at_start(self):
         token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
-        first = server.Mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
+        first = make_mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
         self.assertIn((60, "scrub"), [(interval, name) for interval, name, _ in first.scheduler.jobs])
         with TestClient(first.app(), base_url="http://127.0.0.1:8932"):
             row, _ = sessions.ensure_session(first.store, pid=os.getpid(), proc_start=protocol.proc_start(os.getpid()),
                                              cwd="/tmp/proj", at=protocol.utc_now())
             first.tools.send(row.name, f"ключ {token}")
             first.store.claim(row.id, by="stop", at=protocol.utc_now())  # delivered; the journal write never comes
-        mailbox = server.Mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
+        mailbox = make_mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
         self.client(mailbox)
         self.until(lambda: mailbox.store.unredacted() == [], "text cut at start")
         with mailbox.store.reading() as conn:
@@ -239,7 +275,7 @@ class LifespanTest(MailboxCase):
                              [("delivered", "ключ [секрет вырезан: github-pat]")])
 
     def test_retention_is_scheduled_every_hour_and_purges_the_journal(self):
-        mailbox = server.Mailbox(self.layout, self.settings)
+        mailbox = make_mailbox(self.layout, self.settings)
         jobs = {name: (interval, fn) for interval, name, fn in mailbox.scheduler.jobs}
         self.assertEqual(jobs["purge"][0], 3600)
         self.client(mailbox)
@@ -251,7 +287,7 @@ class LifespanTest(MailboxCase):
             self.assertIsNotNone(conn.execute("SELECT value FROM meta WHERE key = 'last_purge'").fetchone())
 
     def test_spool_is_taken_at_start_and_then_every_minute(self):
-        mailbox = server.Mailbox(self.layout, self.settings)
+        mailbox = make_mailbox(self.layout, self.settings)
         self.assertIn((60, "spool"), [(interval, name) for interval, name, _ in mailbox.scheduler.jobs])
         request = observe_request("пока почтовый ящик стоял")
         stem = protocol.spool_stem(request["pid"], request["proc_start"])
@@ -267,7 +303,7 @@ class LifespanTest(MailboxCase):
     def test_without_gitleaks_the_mailbox_still_starts_and_says_why(self):
         settings = config.Config(token="tok", port=8932, gitleaks=str(self.tmp / "no-gitleaks"))
         with self.assertLogs("duet_mailbox.server", level="WARNING") as caught:
-            mailbox = server.Mailbox(self.layout, settings)
+            mailbox = make_mailbox(self.layout, settings)
         self.assertIn("gitleaks", "\n".join(caught.output))
         self.client(mailbox)
         self.assertEqual(mailbox.store.schema_version(), SCHEMA_VERSION)
@@ -278,7 +314,7 @@ class LifespanTest(MailboxCase):
 
     def test_an_observed_prompt_is_read_back_over_http(self):
         settings = config.Config(token="tok", port=8932, gitleaks=GITLEAKS)
-        client = self.client(server.Mailbox(self.layout, settings))
+        client = self.client(make_mailbox(self.layout, settings))
         self.assertEqual(ask_socket(self.layout.sock, observe_request("почини импорт")), {"ok": True})
         response = client.post("/duet", json=rpc("tools/call", {"name": "read_messages", "arguments": {}}),
                                headers={"Accept": ACCEPT, "Authorization": "Bearer tok"})
@@ -293,7 +329,7 @@ class DeliveryChainTest(MailboxCase):
 
     def setUp(self):
         super().setUp()
-        self.mailbox = server.Mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
+        self.mailbox = make_mailbox(self.layout, config.Config(token="tok", port=8932, gitleaks=GITLEAKS))
         self.http = self.client(self.mailbox)
         self.env = {"PATH": "/nonexistent", "HOME": str(self.tmp), "DUET_MAILBOX_HOME": str(self.layout.home),
                     "CLAUDE_CODE_SESSION_ATTENDED": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",

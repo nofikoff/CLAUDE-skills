@@ -48,6 +48,12 @@ def state_dir() -> Path:
     return Path(explicit) if explicit else Path.home() / ".claude" / "duet-mailbox"
 
 
+def claude_sessions_dir() -> Path:
+    """Where Claude Code keeps one file per live session; launchd starts the mailbox without CLAUDE_CONFIG_DIR."""
+    explicit = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(explicit) if explicit else Path.home() / ".claude") / "sessions"
+
+
 def paths(home: Optional[Path] = None) -> Paths:
     home = Path(home) if home is not None else state_dir()
     return Paths(home=home, db=home / "mailbox.db", spool=home / "spool", sock=home / "hook.sock",

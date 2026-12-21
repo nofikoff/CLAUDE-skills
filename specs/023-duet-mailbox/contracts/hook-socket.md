@@ -2,7 +2,7 @@
 
 Unix socket `~/.claude/duet-mailbox/hook.sock`, права `0600`, каталог `0700`. Один запрос — одно соединение: hook пишет одну строку JSON, почтовый ящик отвечает одной строкой JSON и закрывает соединение. Кодировка UTF-8; невалидные байты hook заменяет (`errors="replace"`).
 
-Common request fields: `op`, `v` (версия протокола, `1`), `pid` (`CLAUDE_PID`), `proc_start`, `session_id`, `cwd`, `at`, `cc_version`. Поле `uid` (случайный идентификатор события, один на копию по сокету и копию из spool) hook ставит в `observe` и `deliver`; у `wait` его нет.
+Common request fields: `op`, `v` (версия протокола, `1`), `pid` (`CLAUDE_PID`), `proc_start`, `session_id`, `cwd` (`CLAUDE_PROJECT_DIR` — каталог, где сессия запущена; без него — `cwd` входа hook, который идёт за каждым `cd`), `at`, `cc_version`. Поле `uid` (случайный идентификатор события, один на копию по сокету и копию из spool) hook ставит в `observe` и `deliver`; у `wait` его нет.
 
 Hook отбрасывает событие сам, до сокета, если `CLAUDE_CODE_SESSION_ATTENDED != "1"`, `CLAUDE_CODE_ENTRYPOINT` начинается с `sdk-` или во входе есть `agent_id` (`research.md` R3, FR-019). Нет `CLAUDE_CODE_SESSION_ATTENDED` (старая версия Claude Code) — решает `CLAUDE_CODE_ENTRYPOINT`; нет и его — событие отбрасывается. Нет `CLAUDE_PID` — `pid` берётся у ближайшего предка с именем процесса `claude`. Процессы hook читает только через `/bin/ps` с `LC_ALL=C`: сессия из IDE запускает hooks с урезанным PATH (FR-012), а `lstart` зависит от локали.
 

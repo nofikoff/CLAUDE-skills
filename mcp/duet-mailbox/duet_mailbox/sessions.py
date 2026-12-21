@@ -5,14 +5,24 @@ The policy lives here — names, the transition table, liveness; every write goe
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
-from collections.abc import Callable, Iterator, Mapping
+import os
+import re
+import subprocess
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-from .protocol import ProcessCheckError, proc_start as ps_proc_start, same_start, utc_now
+from .protocol import PS, PS_ENV, PS_TIMEOUT, ProcessCheckError, proc_start as ps_proc_start, same_start, utc_now
 from .store import TERMINAL_STATES, Claim, SessionRow, Store
 
 log = logging.getLogger(__name__)
+
+LSOF = "/usr/sbin/lsof"
+_PRINT_FLAG = re.compile(r"(?:^|\s)(?:-p|--print)(?:\s|=|$)")
 
 # Not a hook event: the mailbox handed a Duet message to an idle session, which starts a turn.
 DELIVERED = "Delivered"
@@ -73,6 +83,117 @@ def claim(store: Store, session: int, *, by: str, at: str | None = None) -> Clai
         return store.claim(session, by=by, at=at, only_in="idle",
                            decide=lambda current: next_state(current, DELIVERED))
     return store.claim(session, by=by, at=at)
+
+
+@dataclass(frozen=True)
+class Running:
+    """A live Claude Code process of the author's, as ps and its session file describe it."""
+    pid: int
+    proc_start: str
+    cwd: str
+    title: str | None
+    updated_at: str | None
+
+
+def claude_pids() -> dict[int, str]:
+    """{pid: tty} of every process named `claude`; `??` is a process without a terminal."""
+    try:
+        proc = subprocess.run([PS, "-axo", "pid=,tty=,comm="], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              env=PS_ENV, timeout=PS_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProcessCheckError(f"{PS}: {exc.__class__.__name__}") from None
+    found = {}
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        fields = line.split(None, 2)
+        # comm is a bare name when started through PATH and the full path otherwise, spaces included.
+        if len(fields) == 3 and fields[0].isdigit() and os.path.basename(fields[2].strip()) == "claude":
+            found[int(fields[0])] = fields[1]
+    return found
+
+
+def _args_of(pid: int) -> str:
+    proc = subprocess.run([PS, "-o", "args=", "-p", str(pid)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          env=PS_ENV, timeout=PS_TIMEOUT)
+    return proc.stdout.decode("utf-8", "replace").strip()
+
+
+def _cwd_of(pid: int) -> str | None:
+    proc = subprocess.run([LSOF, "-a", "-p", str(pid), "-d", "cwd", "-Fn"], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, env=PS_ENV, timeout=PS_TIMEOUT)
+    return next((line[1:] for line in proc.stdout.decode("utf-8", "replace").splitlines()
+                 if line.startswith("n/")), None)
+
+
+def _session_file(sessions_dir: Path, pid: int, start: str) -> dict[str, Any] | None:
+    """`<config dir>/sessions/<pid>.json` when it describes this very process; the format is undocumented
+    (docs/techdebt 2026-12-20), so anything unexpected is no file and the process answers for itself."""
+    try:
+        data = json.loads((sessions_dir / f"{pid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not same_start(data.get("procStart"), start):
+        return None
+    return data
+
+
+def _iso_ms(epoch_ms: Any) -> str | None:
+    if not isinstance(epoch_ms, (int, float)) or isinstance(epoch_ms, bool):
+        return None
+    return datetime.fromtimestamp(epoch_ms / 1000, timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def scan_processes(sessions_dir: Path, *, claude_pids: Callable[[], Mapping[int, str]] = claude_pids,
+                   proc_start: Callable[[int], str | None] = ps_proc_start,
+                   args_of: Callable[[int], str] = _args_of,
+                   cwd_of: Callable[[int], str | None] = _cwd_of) -> list[Running]:
+    """The author's live interactive sessions among the processes (FR-033), filtered as hooks are (FR-019).
+
+    The session file decides when it describes the process: `kind` interactive, an entrypoint other than `sdk-*`.
+    Without it the process must have a terminal and no `-p`/`--print`, and its cwd comes from lsof.
+    """
+    found = []
+    for pid, tty in sorted(claude_pids().items()):
+        try:
+            start = proc_start(pid)
+            if start is None:
+                continue
+            data = _session_file(sessions_dir, pid, start)
+            if data is not None:
+                entry = data.get("entrypoint")
+                if data.get("kind") != "interactive" or (isinstance(entry, str) and entry.startswith("sdk-")):
+                    continue
+                cwd, title, updated = _text(data.get("cwd")) or cwd_of(pid), _text(data.get("name")), \
+                    _iso_ms(data.get("updatedAt"))
+            else:
+                if tty in ("??", "-", "") or _PRINT_FLAG.search(args_of(pid)):
+                    continue
+                cwd, title, updated = cwd_of(pid), None, None
+        except (OSError, subprocess.SubprocessError, ProcessCheckError) as exc:
+            log.warning("process %s not scanned: %s", pid, exc)
+            continue
+        if cwd:
+            found.append(Running(pid=pid, proc_start=" ".join(start.split()), cwd=cwd, title=title,
+                                 updated_at=updated))
+    return found
+
+
+def discover(store: Store, running: Iterable[Running], *, at: str | None = None) -> list[int]:
+    """Create the sessions of live processes the journal has never heard of; the ids created.
+
+    A known session keeps its row: its name may not change (FR-027), and its hooks already keep it current.
+    """
+    at = at or utc_now()
+    created = []
+    for process in running:
+        row, new = ensure_session(store, pid=process.pid, proc_start=process.proc_start, cwd=process.cwd,
+                                  at=process.updated_at or at, title=process.title)
+        if new:
+            created.append(row.id)
+    return created
 
 
 def check_liveness(store: Store, *, at: str | None = None,

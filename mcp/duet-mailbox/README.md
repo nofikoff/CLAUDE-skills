@@ -39,6 +39,7 @@ launchctl kickstart -k gui/$(id -u)/local.claude.duet-mailbox   # перезап
 
 - **Cloudflare, один раз**: named tunnel и DNS-запись для хоста, затем custom rule WAF на хост с действием Block для всего вне исходящих диапазонов Anthropic ([research.md](../../specs/023-duet-mailbox/research.md) R8). После `cloudflared tunnel route dns` удалить `~/.cloudflared/cert.pem`: он управляет всеми tunnels аккаунта, а `tunnel run` нужен только файл credentials. `duetctl.py status` проверяет правило с Mac: «WAF: на месте (403)».
 - **Duet, при подключении и после каждого `rotate-token`**: custom connector с URL `https://duet-mailbox.example.com/duet` и API key из буфера обмена в заголовке `Authorization: Bearer`.
+- **Duet, после правки инструментов или `instructions`**: Plugins → Your plugins → Duet mailbox → ⋯ → «Refresh tools list», переподключать не нужно. Обновление сбрасывает на «Needs approval» права инструмента с изменённым описанием (замер 2026-12-21). Поэтому на вкладке Permissions верни «Always allow» всем инструментам, кроме `send`. Иначе утренняя сводка не вызовет `digest`: подтвердить вызов в ней некому.
 
 ## Token leak
 

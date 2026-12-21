@@ -167,7 +167,9 @@ def observe_request(hook_input, environ, pid, start, version, protocol):
         "pid": pid,
         "proc_start": start,
         "session_id": hook_input.get("session_id"),
-        "cwd": hook_input.get("cwd") or os.getcwd(),
+        # The session's directory names it (FR-027); the input `cwd` follows every `cd` of Claude, the project
+        # dir stays where the session started.
+        "cwd": environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd(),
         "at": protocol.utc_now(),
         "cc_version": hook_input.get("version"),
         "event": hook_input.get("hook_event_name"),
