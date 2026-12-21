@@ -1533,6 +1533,79 @@ def cmd_render(a):
     print("\n".join(lines))
 
 
+# ---------------------------------------------------------------- envelope
+
+ENVELOPE_STEM_RE = re.compile(r"^(?P<role>[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)-(?P<n>[1-9]\d*)$")
+
+
+def final_agent_text(path):
+    """The last assistant text of an agent's JSONL transcript; a file that is not JSONL is that text itself."""
+    raw = Path(path).read_text(encoding="utf-8")
+    last, jsonl = None, False
+    for line in raw.splitlines():
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        jsonl = True
+        msg = rec.get("message") or {}
+        if msg.get("role") != "assistant":
+            continue
+        content = msg.get("content")
+        parts = [content] if isinstance(content, str) else [
+            c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"]
+        text = "\n".join(p for p in parts if p)
+        if text.strip():
+            last = text
+    return last if jsonl else raw
+
+
+def envelope_summary(env):
+    counts = []
+    for key in ("hypotheses", "candidates", "findings", "verdicts", "questions", "items"):
+        if isinstance(env.get(key), list):
+            counts.append(f"{key} {len(env[key])}")
+    sev = [c.get("severity") for c in (env.get("candidates") or env.get("findings") or []) if isinstance(c, dict)]
+    if sev:
+        counts.append("severity " + " ".join(f"{s}:{sev.count(s)}" for s in ("Critical", "High", "Medium", "Low") if sev.count(s)))
+    words = [str(v.get("verdict")) for v in env.get("verdicts") or [] if isinstance(v, dict)]
+    if words:
+        counts.append("verdict " + " ".join(f"{w}:{words.count(w)}" for w in sorted(set(words))))
+    if env.get("status"):
+        counts.append(f"status {env['status']}")
+    return ", ".join(counts) or "пустой конверт"
+
+
+def cmd_envelope(a):
+    m = ENVELOPE_STEM_RE.match(a.name)
+    if not m:
+        fail(EXIT_INPUT, f"имя конверта {a.name!r} не в форме <role>-<n>")
+    role = m["role"]
+    if role not in roles_data().get("roles", {}):
+        fail(EXIT_INPUT, f"роль {role!r} не из roles.json")
+    if role == "code-review":
+        fail(EXIT_INPUT, "code-review-<n>.json собирает сессия из массива /code-review (report.md §Run directory)")
+    target_dir = run_dir_for(a.report) / "envelopes"
+    if not target_dir.is_dir():
+        fail(EXIT_INPUT, f"нет {target_dir} — сначала init")
+    try:
+        text = final_agent_text(a.source)
+    except FileNotFoundError:
+        fail(EXIT_INPUT, f"транскрипт агента не найден: {a.source}")
+    if text is None:
+        fail(EXIT_INPUT, f"в транскрипте нет ответа агента: {a.source}")
+    blocks = re.findall(r"```json\s*\n(.*?)```", text, flags=re.S)
+    body = blocks[-1].strip() if blocks else text.strip()
+    try:
+        env = json.loads(body)
+    except json.JSONDecodeError as e:
+        fail(EXIT_INPUT, f"итоговый ответ агента не разбирается как JSON ({e}); верни конверт агенту")
+    (target_dir / f"{a.name}.json").write_text(body + "\n", encoding="utf-8")
+    print(f"{a.name}: {envelope_summary(env)}")
+
+
 # ---------------------------------------------------------------- main
 
 def main(argv=None):
@@ -1552,12 +1625,17 @@ def main(argv=None):
     s.add_argument("--files-from", required=True)
     for name in ("check", "render"):
         sub.add_parser(name).add_argument("--report", required=True)
+    env_p = sub.add_parser("envelope")
+    env_p.add_argument("--report", required=True)
+    env_p.add_argument("--name", required=True)
+    env_p.add_argument("--from", dest="source", required=True)
     try:
         a = p.parse_args(argv)
     except SystemExit as e:
         return EXIT_INPUT if e.code else 0
     try:
-        {"init": cmd_init, "shard": cmd_shard, "check": cmd_check, "render": cmd_render}[a.cmd](a)
+        {"init": cmd_init, "shard": cmd_shard, "check": cmd_check, "render": cmd_render,
+         "envelope": cmd_envelope}[a.cmd](a)
     except RunError as e:
         prefix = f"{RENDER_REFUSED} " if a.cmd == "render" else ""
         where = f" (рабочий каталог: {run_dir_for(a.report).resolve()})" if a.cmd == "render" else ""

@@ -26,7 +26,7 @@ orchestrator silently, which is what `check-contract.sh` exists to catch.
 ├── YYYY-MM-DD-review2-<slug>.json    # render — the next run's `init` reads it
 └── .review2-run/                     # rewritten by every init
     ├── run.json                      # init
-    ├── envelopes/<role>-<n>.json     # the session, Write — one per agent dispatch
+    ├── envelopes/<role>-<n>.json     # the session, `review_run.py envelope` — one per agent dispatch
     └── decisions.json                # the session, Write
 ```
 

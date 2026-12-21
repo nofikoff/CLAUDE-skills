@@ -200,6 +200,34 @@ class CoreTest(Base):
         self.assertEqual(rr.parse_envelope(json.dumps(data)), data)
         self.assertEqual(rr.parse_envelope(fenced), data)
 
+    def transcript(self, *texts):
+        path = self.repo.path / "agent.output"
+        lines = [json.dumps({"type": "user", "message": {"role": "user", "content": "go"}})]
+        lines += [json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": t}]}})
+                  for t in texts]
+        path.write_text("\n".join(lines) + "\n")
+        return str(path)
+
+    def test_envelope_copies_the_final_json_block_of_the_transcript(self):
+        self.repo.init()
+        env = reader_env([cand("C1", "High"), cand("C2")], [hyp()])
+        block = json.dumps(env, ensure_ascii=False, indent=1)
+        src = self.transcript("working…", f"Done.\n```json\n{json.dumps({'old': 1})}\n```\n```json\n{block}\n```")
+        p = self.repo.run("envelope", "--report", REPORT, "--name", "reader-1", "--from", src)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((self.repo.run_dir / "envelopes" / "reader-1.json").read_text(), block + "\n")
+        self.assertIn("candidates 2", p.stdout)
+        self.assertIn("severity High:1 Medium:1", p.stdout)
+
+    def test_envelope_refuses_what_render_would_choke_on(self):
+        self.repo.init()
+        src = self.transcript("```json\n{not json}\n```")
+        for name, source in (("reader-1", src), ("reader", src), ("nobody-1", src), ("code-review-1", src),
+                             ("reader-1", str(self.repo.path / "missing.output"))):
+            p = self.repo.run("envelope", "--report", REPORT, "--name", name, "--from", source)
+            self.assertEqual(p.returncode, 2, (name, p.stdout))
+        self.assertFalse((self.repo.run_dir / "envelopes" / "reader-1.json").exists())
+
     def test_quick_report_keeps_the_contract(self):
         p = self.quick([cand("C1", "Medium")])
         self.assertEqual(p.returncode, 0, p.stderr)

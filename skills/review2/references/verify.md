@@ -156,7 +156,7 @@ Spawn every group of a wave in ONE message, then stop: each finished agent's rep
 arrives as a notification. Do not poll — an agent listing shows no progress, and
 every poll re-sends the whole review context; never read an agent's transcript.
 
-Save each report as `.review2-run/envelopes/skeptic-<n>.json` the moment it arrives
+Save each report as `.review2-run/envelopes/skeptic-<n>.json` through `review_run.py envelope` the moment it arrives
 (`report.md` §Run directory). Nothing is rendered until the last verdict is in.
 
 A group that never reports, long after its siblings returned → record its dispatch

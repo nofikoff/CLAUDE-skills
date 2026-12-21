@@ -214,6 +214,12 @@ Final message — this envelope and nothing after it:
 Save the agent's final message as `.review2-run/envelopes/reader-1.json`, as returned
 (`report.md` §Run directory).
 
+Copy the envelope with a script from the agent's transcript into the run directory, and never retype it:
+`python3 ~/.claude/skills/review2/scripts/review_run.py envelope --report <the path init got> --name reader-1 --from <the output_file the Agent call returned>`.
+A retyped envelope costs the session as much context as the reader's whole answer, every round, and
+exit 2 means the answer does not parse — it goes back to the agent. Checkers and skeptics are saved
+the same way; only `code-review-1.json` is composed by the session.
+
 **Second finder — in the same message as the reader**, when Step 2 says it runs:
 
 ```
@@ -289,7 +295,7 @@ Two waves, each spawned in ONE message (`verify.md` §Waiting on the skeptics):
 2. **Skeptics on BROKEN.** After the last checker returned, every BROKEN verdict
    goes to a skeptic with the checker's evidence (`verify.md`).
 
-Save every report as `checker-<n>.json` / `skeptic-<n>.json` as it arrives.
+Save every report as `checker-<n>.json` / `skeptic-<n>.json` as it arrives, through `review_run.py envelope` (Step 3).
 REFUTED demotes, never deletes — into «Что здесь НЕ проблема»; why: `verify.md`
 §Verdicts.
 
