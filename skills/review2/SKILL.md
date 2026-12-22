@@ -288,7 +288,10 @@ Two waves, each spawned in ONE message (`verify.md` §Waiting on the skeptics):
    security first, ADRs within their share, plus at most 10 `code-review:`
    hypotheses under their own ceiling, plus at most 4 `contract:` hypotheses
    (`hypotheses.md` §Limits); the rest stay unsent and `render` lists them as
-   unchecked. A checker given a hypothesis with `sibling_files` also gets the
+   unchecked. Count per source before dispatching — at most 3 `adr:`, even when
+   the 6 are not filled: the reader lists hypotheses over the limit too, and
+   `render` refuses the surplus only after its checkers are paid for.
+   A checker given a hypothesis with `sibling_files` also gets the
    sibling line of its prompt, filled from `run.json` → `contract`. In
    the same message, skeptics on the reader's surviving Critical/High (`verify.md`,
    cap **4** groups). The `{digest}` of both prompts is the one the envelope carries.
