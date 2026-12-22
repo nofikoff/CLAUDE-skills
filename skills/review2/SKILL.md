@@ -247,7 +247,12 @@ prose plus a JSON array of `{file, line, summary, failure_scenario}`. Wait for b
 it and the reader before Step 4. Then, still without opening a file:
 
 1. Copy the array into `.review2-run/envelopes/code-review-1.json` verbatim as
-   `items`, ids `CR1…CRn` in returned order (`report.md` §Run directory).
+   `items`, ids `CR1…CRn` in returned order (`report.md` §Run directory). **Take it from
+   the agent's last message, never from the notification**, which can carry only part of
+   it (work-backend, 2026-12-22: 6 items of 11, nothing said so): a script parses the
+   last assistant message with a ```` ```json ```` block in the notification's
+   `output-file` and prints the ids, never the transcript. A result the Skill call
+   returned inline has no such file and is taken as returned.
 2. **Merge.** An item describing the same defect as a reader candidate, at its file or
    one of its `sites`, goes into `decisions.json` → `dedupe` as
    `{"keep": "reader-1:C<k>", "merged": ["code-review-1:CR<n>"]}`. Judge from the two
