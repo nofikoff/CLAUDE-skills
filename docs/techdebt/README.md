@@ -37,8 +37,6 @@
 - [2026-12-20 — duet-mailbox: имя сессии из недокументированного `sessions/<pid>.json`, а не из `claude agents --json`](2026-12-20-duet-mailbox-claude-agents-json-liveness.md) — замер: команда видит только свой каталог конфигурации, `startedAt` не равен `lstart`, имя берёт из того же файла; переход — когда файл сменит формат.
 - [2026-12-20 — duet-mailbox: нет собственного предела подряд идущих `block` на Stop](2026-12-20-duet-mailbox-stop-block-cap.md) — единственная защита — `stop_hook_active`; предел Claude Code (8) сбрасывается и настраивается.
 - [2026-12-21 — duet-mailbox: после хода Duet один MCP-запрос остаётся открытым](2026-12-21-duet-mailbox-hanging-mcp-request.md) — при остановке его отменяет срок, в логе traceback `CancelledError`; вид запроса не установлен.
-- [2026-12-22 — `review_run.py envelope` не видит ответ через `SubagentHandback`](2026-12-22-review2-envelope-misses-subagent-handback.md) — конверт лежит в `input.message` вызова, а читаются только блоки `text`; exit 2 ведёт к лишнему повтору агента.
-- [2026-12-22 — review2: `envelope` не читает ответ, сданный через `SubagentHandback`](2026-12-22-review2-envelope-misses-handback.md) — у 9 из 9 агентов `reviewer` код 2 при целом ответе; `final_agent_text` смотрит только текстовые блоки.
 
 ## Per-context logs
 
