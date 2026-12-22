@@ -219,6 +219,59 @@ class CoreTest(Base):
         self.assertIn("candidates 2", p.stdout)
         self.assertIn("severity High:1 Medium:1", p.stdout)
 
+    def agent_transcript(self, *turns):
+        """Each turn is a list of ("text" | "handback", value) the agent emits after one user message."""
+        def rec(role, content):
+            return json.dumps({"type": role, "message": {"role": role, "content": content}}, ensure_ascii=False)
+        lines = []
+        for turn in turns:
+            lines.append(rec("user", "go"))
+            for kind, value in turn:
+                if kind == "text":
+                    lines.append(rec("assistant", [{"type": "text", "text": value}]))
+                else:
+                    lines.append(rec("assistant", [{"type": "tool_use", "id": "t1", "name": "SubagentHandback",
+                                                    "input": {"message": value}}]))
+                    lines.append(rec("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "delivered"}]))
+        path = self.repo.path / "agent.output"
+        path.write_text("\n".join(lines) + "\n")
+        return str(path)
+
+    def saved_envelope(self, source, name="reader-1"):
+        p = self.repo.run("envelope", "--report", REPORT, "--name", name, "--from", source)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads((self.repo.run_dir / "envelopes" / f"{name}.json").read_text())
+
+    def test_envelope_reads_a_subagent_handback(self):
+        self.repo.init()
+        env = reader_env([cand()])
+        bare = json.dumps(env, ensure_ascii=False)
+        for message in (bare, f"Done.\n```json\n{bare}\n```"):
+            self.assertEqual(self.saved_envelope(self.agent_transcript([("handback", message)])), env)
+
+    def test_envelope_handback_beats_the_text_around_it(self):
+        self.repo.init()
+        env = reader_env([cand()])
+        for after in ("Report delivered.", "Итог:\n```json\n{\"status\": \"done\"}\n```"):
+            src = self.agent_transcript([("text", "reading…"), ("handback", json.dumps(env)), ("text", after)])
+            self.assertEqual(self.saved_envelope(src), env, after)
+
+    def test_envelope_takes_the_answer_to_the_last_message(self):
+        self.repo.init()
+        env = reader_env([cand()])
+        for kind in ("text", "handback"):
+            src = self.agent_transcript([("handback", "{broken"), ("text", "Report delivered.")], [(kind, json.dumps(env))])
+            self.assertEqual(self.saved_envelope(src), env, kind)
+
+    def test_envelope_file_that_is_the_answer_itself(self):
+        self.repo.init()
+        env = {"verdicts": [{"id": "H1", "verdict": "CLEAN", "evidence": "e", "message": "m"}]}
+        path = self.repo.path / "answer.json"
+        # an object alone on its line parses as a record although the file is no transcript
+        for text in (json.dumps(env), '{"verdicts": [\n' + json.dumps(env["verdicts"][0]) + "\n]}"):
+            path.write_text(text + "\n")
+            self.assertEqual(self.saved_envelope(str(path), "checker-1"), env)
+
     def test_envelope_refuses_what_render_would_choke_on(self):
         self.repo.init()
         src = self.transcript("```json\n{not json}\n```")

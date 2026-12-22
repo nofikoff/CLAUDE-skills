@@ -1538,28 +1538,43 @@ def cmd_render(a):
 ENVELOPE_STEM_RE = re.compile(r"^(?P<role>[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)-(?P<n>[1-9]\d*)$")
 
 
+HANDBACK_TOOL = "SubagentHandback"
+
+
 def final_agent_text(path):
-    """The last assistant text of an agent's JSONL transcript; a file that is not JSONL is that text itself."""
+    """The agent's answer to the last message it got; a file with no transcript record is that answer itself.
+
+    A handback outranks text of the same turn: agents go on to write "Report delivered." or a prose recap after it.
+    """
     raw = Path(path).read_text(encoding="utf-8")
-    last, jsonl = None, False
+    last, handed_back, transcript = None, False, False
     for line in raw.splitlines():
         try:
             rec = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if not isinstance(rec, dict):
+        msg = rec.get("message") if isinstance(rec, dict) else None
+        if not isinstance(msg, dict):
             continue
-        jsonl = True
-        msg = rec.get("message") or {}
+        transcript = True
+        content = msg.get("content")
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else [
+            c for c in content or [] if isinstance(c, dict)]
+        if msg.get("role") == "user":
+            if not rec.get("isMeta") and not any(c.get("type") == "tool_result" for c in blocks):
+                handed_back = False
+            continue
         if msg.get("role") != "assistant":
             continue
-        content = msg.get("content")
-        parts = [content] if isinstance(content, str) else [
-            c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"]
-        text = "\n".join(p for p in parts if p)
-        if text.strip():
+        for c in blocks:
+            if c.get("type") == "tool_use" and c.get("name") == HANDBACK_TOOL:
+                answer = (c.get("input") or {}).get("message")
+                if isinstance(answer, str) and answer.strip():
+                    last, handed_back = answer, True
+        text = "\n".join(c["text"] for c in blocks if c.get("type") == "text" and c.get("text"))
+        if text.strip() and not handed_back:
             last = text
-    return last if jsonl else raw
+    return last if transcript else raw
 
 
 def envelope_summary(env):
