@@ -149,6 +149,8 @@ Six review surfaces, and the choice is **not** a cost ladder. Two axes decide it
 - **`/security-review`** — the branch's pending changes, security lens only.
 - **`/review-fix`** — applies findings from any of the above, re-grounding each in the code first; its skill defines what it excludes.
 
+**A review of an MR the author asked me to bring to merge includes fixing its findings, the ones in documents too:** fix, verify, push, and only then merge. Only a finding that needs the author's decision goes to the author. Case: 2026-12-24 — one MR was about to be merged with its document findings open («ты не исправил доки что прилетели после ревью»), and on another I stopped at the report («исправляй сразу и комить и пуш и мерджи MR»).
+
 The marketplace plugin `code-review@claude-plugins-official` is **disabled on purpose** (`settings.json` → `enabledPlugins`): it is built entirely on `gh pr view` / `gh pr comment`, so it is inert on a GitLab remote, and enabling it puts a second command on the `/code-review` name.
 
 ## Git Commits
