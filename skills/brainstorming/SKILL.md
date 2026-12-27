@@ -114,7 +114,7 @@ just landed. (Where `TaskCreate` exists — subagents, older models — drive th
 4. **Present design** — in sections scaled to their complexity, approval after each section
 5. **Get approval of the design as a whole**
 6. **Hand off to `/speckit-specify`** — the agreed design is its input, not a file you write
-7. **Continue the pipeline** — the sequence in `~/.claude/CLAUDE.md` §Spec Kit command set, from
+7. **Continue the pipeline** — the sequence in `~/.claude/rules/spec-kit.md` §Spec Kit command set, from
    `clarify` on
 8. **File the closed alternatives** — an option rejected here that someone will re-propose is an ADR;
    the measurements behind the choice are the package's `research.md`
@@ -231,7 +231,7 @@ not state them as agreed and `/speckit-clarify` can target them.
 
 Then the pipeline continues on its own terms:
 
-- The pipeline, `/speckit-clarify` through `/speckit-retire`, runs in the order `~/.claude/CLAUDE.md`
+- The pipeline, `/speckit-clarify` through `/speckit-retire`, runs in the order `~/.claude/rules/spec-kit.md`
   §Spec Kit command set gives; how clarify differs from this skill is §Discipline skills there.
 - Nothing here writes an implementation plan by hand either — `/speckit-tasks` does, and
   `/orchestrate-plan` or `/speckit-implement` executes it depending on size. Work that spans sessions

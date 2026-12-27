@@ -296,7 +296,7 @@ cmd_status() {
     return $rc
 }
 
-# plan-meta first appears at /plan-fix (~/.claude/CLAUDE.md §Spec Kit command set), so its presence
+# plan-meta first appears at /plan-fix (~/.claude/rules/spec-kit.md §Spec Kit command set), so its presence
 # is what tells a reviewed tasks.md from raw /speckit-tasks output; the headings are /orchestrate-plan's to parse.
 orchestrate_ready() { [[ -f "$1" ]] && grep -q '<!--[[:space:]]*plan-meta:' "$1"; }
 

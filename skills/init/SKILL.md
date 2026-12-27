@@ -32,8 +32,8 @@ by hand.
     and stop there: never register or number someone else's project.
   - No get-id tools in this session → `n-a`, evidence «get-id MCP not connected»; the call itself
     errors (`ECONNRESET`, timeout) → `warn` with the error, fix: reconnect via `/mcp` and re-run.
-- **`speckit.constitution`.** Read the file against the pointer-file rule of `~/.claude/CLAUDE.md`
-  §Spec-driven development; a principle that breaks it → `warn`, name those principles.
+- **`speckit.constitution`.** Read the file against the pointer-file rule of
+  `~/.claude/rules/spec-kit.md`; a principle that breaks it → `warn`, name those principles.
 - **`speckit.branch-hook`.** Read each listed command,
   `.specify/extensions/<extension>/commands/<command>.md`. Extension `?`, or no such file → read it
   where /speckit-specify invokes it: the command with dots turned into hyphens, as a skill or command

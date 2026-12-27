@@ -8,7 +8,7 @@ allowed-tools: Bash, Read, Grep, Glob
 
 **Arguments:** `"$ARGUMENTS"` — empty, a package path, or `record <gate> <outcome>`.
 
-The pipeline is set in `~/.claude/CLAUDE.md` §Spec Kit command set; the gates this skill reports are
+The pipeline is set in `~/.claude/rules/spec-kit.md` §Spec Kit command set; the gates this skill reports are
 `specify → revision → clarify → plan → checklist → tasks → analyze → implement`, followed by two informational
 lines: `converge` (it fires on its own conditions) and `retire`. This skill
 answers one question mechanically: **which of those actually ran against the package in front of

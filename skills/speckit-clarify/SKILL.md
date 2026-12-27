@@ -61,7 +61,7 @@ Goal: Detect and reduce ambiguity or missing decision points in the active featu
 
 Note: This clarification workflow is expected to run (and be completed) BEFORE invoking `/speckit-plan`. If the user explicitly states they are skipping clarification (e.g., exploratory spike), you may proceed, but must warn that downstream rework risk increases.
 
-A skip is recorded, not only warned about: write the user's one-line reason into spec.md under `## Clarifications` as `- Skipped YYYY-MM-DD: <reason>` (`~/.claude/CLAUDE.md` §Spec Kit command set); `/speckit-gates` then reads clarify as closed, which a skip with a written reason is. (Local delta, 2026-11-06 — re-apply after a Spec Kit upgrade: upstream ends a skip with a warning.)
+A skip is recorded, not only warned about: write the user's one-line reason into spec.md under `## Clarifications` as `- Skipped YYYY-MM-DD: <reason>` (`~/.claude/rules/spec-kit.md` §Spec Kit command set); `/speckit-gates` then reads clarify as closed, which a skip with a written reason is. (Local delta, 2026-11-06 — re-apply after a Spec Kit upgrade: upstream ends a skip with a warning.)
 
 Execution steps:
 

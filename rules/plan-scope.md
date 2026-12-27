@@ -1,3 +1,9 @@
+---
+paths:
+  - "**/specs/[0-9]*/**"
+  - "**/docs/plans/**"
+---
+
 ## Plan scope: `allowed_paths` is the source root
 
 Scope: every plan or task document that declares write scope per step — Spec Kit's `specs/NNN-*/tasks.md` once `/plan-fix` has made it orchestrate-ready, orchestration plans in `docs/plans/`, any hand-written step list carrying `plan-meta`. Binds the commands that write `plan-meta` (`/plan-fix`, and `/plan` when it proposes it) and me whenever I author steps myself. `/speckit-tasks` and `/speckit-plan` are outside it: neither emits `plan-meta`, and adding it at that stage is the mistake, not the rule.

@@ -58,7 +58,7 @@ You **MUST** consider the user input before proceeding (if not empty).
 ## Outline
 
 1. Run `.specify/scripts/bash/check-prerequisites.sh --json --require-tasks --include-tasks` from repo root and parse FEATURE_DIR and AVAILABLE_DOCS list. All paths must be absolute. For single quotes in args like "I'm Groot", use escape syntax: e.g 'I'\''m Groot' (or double-quote if possible: "I'm Groot").
-   - **Executor by size**: TASKS carries `plan-meta` blocks (`/plan-fix` made it orchestrate-ready), or the work does not fit one or two sessions → stop and propose `/orchestrate-plan <TASKS>`, which only the user starts (`~/.claude/CLAUDE.md` §Spec-driven development, the two-executors bullet). (Local delta, 2026-11-06 — re-apply after a Spec Kit upgrade: upstream knows one executor.)
+   - **Executor by size**: TASKS carries `plan-meta` blocks (`/plan-fix` made it orchestrate-ready), or the work does not fit one or two sessions → stop and propose `/orchestrate-plan <TASKS>`, which only the user starts (`~/.claude/rules/spec-kit.md`, the two-executors bullet). (Local delta, 2026-11-06 — re-apply after a Spec Kit upgrade: upstream knows one executor.)
 
 2. **Check checklists status** (if FEATURE_DIR/checklists/ exists):
    - Treat checklist markers as a read-only gate: scan checkbox state, report status, and ask before proceeding when needed; do NOT modify checklist files or markers
@@ -89,7 +89,7 @@ You **MUST** consider the user input before proceeding (if not empty).
      - Wait for user response before continuing
      - If user says "no" or "wait" or "stop", halt execution
      - If user says "yes" or "proceed" or "continue", proceed to step 3
-     - On "yes", ask for the one-line reason unless the reply carries it, and write it into spec.md under `## Assumptions` as `- Checklist items left open YYYY-MM-DD: <checklist files> — <reason>` before step 3 (not under `## Clarifications`: `/speckit-gates` reads that section as the clarify gate) (`~/.claude/CLAUDE.md` §Spec Kit command set: a dropped gate takes a written reason). (Local delta, 2026-11-06 — re-apply after a Spec Kit upgrade: upstream proceeds on a bare yes.)
+     - On "yes", ask for the one-line reason unless the reply carries it, and write it into spec.md under `## Assumptions` as `- Checklist items left open YYYY-MM-DD: <checklist files> — <reason>` before step 3 (not under `## Clarifications`: `/speckit-gates` reads that section as the clarify gate) (`~/.claude/rules/spec-kit.md` §Spec Kit command set: a dropped gate takes a written reason). (Local delta, 2026-11-06 — re-apply after a Spec Kit upgrade: upstream proceeds on a bare yes.)
 
    - **If all checklists are checked**:
      - Display the table showing all checklists passed

@@ -5,7 +5,7 @@
 # A package is the pair (Num, Slug): two packages may share a number, and then every command takes
 # NNN-slug (a bare NNN works while the tree and the journal together name one slug).
 # Rows are only appended: they are what restores content and what tells a live number from a gone
-# one. They do not issue numbers — get-id does (~/.claude/CLAUDE.md, Spec Kit command set).
+# one. They do not issue numbers — get-id does (~/.claude/CLAUDE.md §Spec-driven development).
 #
 # Compatibility: bash 3.2 (macOS), BSD and GNU grep/sed. No associative arrays, no grep -P.
 #

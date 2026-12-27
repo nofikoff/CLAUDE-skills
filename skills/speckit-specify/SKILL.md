@@ -191,7 +191,7 @@ Given that feature description, do this:
       - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`
       ```
 
-      Headings, `**Purpose**`-style labels and the `- [ ]` markers are structure and stay as above; the item text is prose and is written in Russian, like the rest of the package (`~/.claude/CLAUDE.md` §Spec Kit command set). (Local delta, 2026-11-06 — re-apply after a Spec Kit upgrade: upstream writes the items in English.)
+      Headings, `**Purpose**`-style labels and the `- [ ]` markers are structure and stay as above; the item text is prose and is written in Russian, like the rest of the package (`~/.claude/rules/spec-kit.md` §Spec Kit command set). (Local delta, 2026-11-06 — re-apply after a Spec Kit upgrade: upstream writes the items in English.)
 
    b. **Run Validation Check**: Review the spec against each checklist item:
       - For each item, determine if it passes or fails

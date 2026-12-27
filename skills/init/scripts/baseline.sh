@@ -68,7 +68,7 @@ if [[ -d .specify ]]; then
     fi
 
     # /speckit-specify runs every enabled before_specify hook, and the git extension's creates a branch
-    # (~/.claude/CLAUDE.md §Spec Kit command set: it stays off). CPAN::Meta::YAML ships with perl; stock
+    # (~/.claude/rules/spec-kit.md §Spec Kit command set: it stays off). CPAN::Meta::YAML ships with perl; stock
     # python3 has no yaml. Enabled = `enabled` not explicitly false, the rule speckit-specify applies:
     # 0, ~ and an empty value count as enabled. A null command is no hook.
     extensions=.specify/extensions.yml

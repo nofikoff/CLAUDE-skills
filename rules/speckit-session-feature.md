@@ -1,3 +1,9 @@
+---
+paths:
+  - "**/specs/[0-9]*/**"
+  - "**/.specify/**"
+---
+
 ## Spec Kit: the feature belongs to the session, not to the checkout
 
 Scope: every `/speckit-*` command, `/plan`, `/plan-fix`, `/orchestrate-plan`, and anything else
