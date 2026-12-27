@@ -43,7 +43,7 @@ partner can override it:
 - **Architectural** — new subsystems, changes that restructure how components fit together, anything
   that alters a contract someone else depends on, anything that needs agreement rather than just
   correctness. Follow the full process: questions, approaches, sectioned design, approval — and then
-  `/speckit-specify` writes the package. You do not write it yourself.
+  `/speckit-specify` writes the package.
 
 When in doubt between two paths, take the heavier one. The ratchet is one-way: hidden complexity
 discovered mid-task upgrades the path — stop, say so, and step up. Nothing downgrades mid-task.
@@ -66,7 +66,6 @@ with simplicity is the artifact, never the approval.
 | "The spike works, so I'll keep the code" | A spike's output is an answer. Keeping the code is a new request — classify it. |
 | "It grew, but I'm almost done — no need to re-classify" | Hidden complexity upgrades the path mid-task. Stop and say so. |
 | "They approved the spike, so the follow-up change is approved too" | Each task gets its own classification and its own approval. |
-| "The design is agreed, I'll just write spec.md myself — faster than the pipeline" | A hand-written design doc is not the agreed artifact. `/speckit-specify` writes it. This is the one failure this skill exists to prevent. |
 | "Architectural, but I'll write the package after the code" | Then the package documents what you already built, and nothing was ever agreed. |
 | "I'll fill in sensible defaults" | Good — say them out loud. A default they never heard is one they couldn't reject. |
 | "They said «звучит неплохо» to the idea" | Approval covers what you showed them. A design you have not presented is not approved. |
@@ -113,7 +112,7 @@ just landed. (Where `TaskCreate` exists — subagents, older models — drive th
    settle the approach itself, present that one with the alternatives it beat and why
 4. **Present design** — in sections scaled to their complexity, approval after each section
 5. **Get approval of the design as a whole**
-6. **Hand off to `/speckit-specify`** — the agreed design is its input, not a file you write
+6. **Hand off to `/speckit-specify`** (After the design is approved, below)
 7. **Continue the pipeline** — the sequence in `~/.claude/rules/spec-kit.md` §Spec Kit command set, from
    `clarify` on
 8. **File the closed alternatives** — an option rejected here that someone will re-propose is an ADR;
