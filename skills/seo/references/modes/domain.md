@@ -10,7 +10,7 @@
 
 The file's schema, its source forms and what counts as broken are [Domain file](../contract.md#domain-file); this procedure does not restate them.
 
-**Reading boundary.** Open only files git tracks in the project (`git ls-files`; outside git — the root without `.env*` and dependency or build directories). Never cite an ignored file as a source. No WebFetch, WebSearch, browser or `mcp__*` tool, and no edit to the site's code or content.
+**Boundaries.** No network. Open only files git tracks in the project (`git ls-files`; outside git — the root without `.env*` and dependency or build directories). Never cite an ignored file as a source.
 
 1. **Precedence.** Read the project's `CLAUDE.md`, then its ADRs per [Precedence](../contract.md#precedence), selecting by the paths of the data and content you are about to read. Every decision that constrains SEO — markup, URLs, page texts, who may be named on the site — is a candidate row for `Project constraints`; cite it, never retell it.
 2. **Sources of truth.** Start from what the `CLAUDE.md` map names, then the data and content in code: price lists, interface dictionaries, structured data. When one fact has two sources, ask which one rules; do not pick.

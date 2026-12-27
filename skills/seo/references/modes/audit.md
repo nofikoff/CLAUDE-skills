@@ -10,7 +10,7 @@
 
 `/seo audit <group> [base-url]`. Which rules exist, what each measures and how strong its evidence is: [`../checklist.md`](../checklist.md); this procedure measures nothing itself and adds no rule.
 
-**Boundaries.** Network only through `site_crawl.py` and `gsc_fetch.py`. No WebFetch, WebSearch, browser or `mcp__*` tool. Severity, evidence, sources and numbers come from `seo_audit.py` and are never changed by hand. Before step 9 the only writes are the snapshots and, after «да», the audit file; the site's code and content change only in step 9.
+**Boundaries.** Network only through `site_crawl.py` and `gsc_fetch.py`. Severity, evidence, sources and numbers come from `seo_audit.py` and are never changed by hand. Before step 9 the only writes are the snapshots and, after «да», the audit file; the site's code and content change only in step 9.
 
 1. **Group.** `python3 ~/.claude/skills/seo/scripts/seo_audit.py groups`. No `<group>` given, or it is not in the output → reply with the list and stop.
 2. **Precedence.** Read the project's `CLAUDE.md`, then its ADRs per [Precedence](../contract.md#precedence), selected by the paths of templates, menus, footers and routes. A project decision about links, URLs or navigation wins over a rule — name the divergence and drop the finding's action, never the finding.

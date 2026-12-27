@@ -10,7 +10,7 @@
 
 `/seo map [base-url]`. The file's schema and graph rules are [Map file](../contract.md#map-file); this procedure does not restate them. Why practice comes only from the expert's interview: ADR-015 of `~/.claude`.
 
-**Boundaries.** Network only through `site_crawl.py`, which stays on the site's own hosts. No WebFetch, WebSearch, browser or `mcp__*` tool. Never edit the site's code or content. Before the author's «да» the only write is the graph snapshot.
+**Boundaries.** Network only through `site_crawl.py`, which stays on the site's own hosts. Before the author's «да» the only write is the graph snapshot.
 
 1. **Precedence.** Read the project's `CLAUDE.md`, then its ADRs per [Precedence](../contract.md#precedence), selected by the paths of the site's pages, templates and routes. A project decision about sections, URLs or markup wins over this procedure — name the divergence in the answer.
 2. **Chain.** Run `python3 ~/.claude/skills/seo/scripts/seo_status.py --next`. If its output line names `domain` or `core`, pass that line to the author and stop: no crawl, no draft.
@@ -24,7 +24,7 @@
    - navigational clusters stay out of the map; clusters that differ only by city are one page;
    - every planned link: an anchor taken from the target cluster's queries, in the page's language, and a one-line reason in Russian;
    - `Pages` order: hubs first, then children by the cluster's summed `volume` on that language, `unknown` last — this is the order `article` will follow.
-6. **Check before showing.** Pipe the draft to `python3 ~/.claude/skills/seo/scripts/seo_map.py check -`. Fix every finding it prints and check again; the author never sees a draft with findings.
+6. **Check before showing.** Pipe the draft to `python3 ~/.claude/skills/seo/scripts/seo_map.py check -` until it has no findings.
 7. **Show, in chat.** The three tables, your readings, the gaps, the excluded core rows, then numbered questions: `kb_prefix` of each host, the expert page's address, and on a first write `base_url` of each host and which of them is the main one. A row that depends on an unanswered question is shown as pending, not invented.
 8. **Write, after answers and an explicit «да».** `Site` rows from answers get `manual <today>` as `source`. Before writing, list the rows left out because their question has no answer. «Нет» → write nothing and stop. On the first write into `docs/seo/`, apply [Project map](../contract.md#project-map). After writing, `seo_map.py check` must exit 0.
 9. **Reconcile.** `python3 ~/.claude/skills/seo/scripts/seo_map.py reconcile --not-crawled <N>` and show its output. An `уже на сайте` line is a proposal to set `published`; it enters the map only with consent, through step 10.

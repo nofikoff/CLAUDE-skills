@@ -120,6 +120,17 @@ class EntryPointTest(unittest.TestCase):
         self.assertIn("references/sources.md", rule)
         self.assertIn("checked in this session", rule)
 
+    def test_bans_shared_by_the_modes_are_hard_rules(self):
+        # Stated once here instead of in every mode; the modes keep only their allowed channels in **Boundaries**.
+        rules = section(self.text, "Hard rules").splitlines()
+        boundaries = next(l for l in rules if l.startswith("11."))
+        for needle in ("**Boundaries**", "WebFetch", "WebSearch", "`mcp__*`", "no edit of the site's code or content"):
+            self.assertIn(needle, boundaries)
+        self.assertIn("The author never sees a draft or a brief with findings", next(l for l in rules if l.startswith("12.")))
+        for mode in ("domain", "core", "map", "article", "audit"):
+            with self.subTest(mode=mode):
+                self.assertIn("**Boundaries.** ", stub(mode))
+
 
 class StubTest(unittest.TestCase):
     def test_each_mode_file_has_its_shape(self):
@@ -177,7 +188,7 @@ class StubTest(unittest.TestCase):
         for needle in ("seo_article.py next", "seo_article.py check-brief", "seo_article.py check-draft", "seo_article.py scan",
                        "git worktree add --no-track", "Only on «да» run `git worktree add",
                        "before the first write into `docs/seo/`", "docs/_local/seo/",
-                       "the author never sees", "one block per message", "git diff --cached --name-only", "git mv",
+                       "until it has no findings", "one block per message", "git diff --cached --name-only", "git mv",
                        "cancel the move", "git show -M --stat", "no push, no merge, no deploy", "seo_map.py reconcile",
                        "never switch a branch", "no HTML comments", "does not disclose", "goes through `/commit`",
                        "git -C <copy>"):
