@@ -40,5 +40,5 @@ In every mode, implemented or a stub.
 1. One mode per run.
 2. Draft first, then the author's consent, then writing. The scripts never write; the profile and the plan are written with Write after «да».
 3. No fact without a source id of `references/sources.md` or a link read in this session; a fact past its `recheck_after` is never stated as current ([Freshness](references/contract.md#freshness)).
-4. Project decisions win: an ADR or `CLAUDE.md` of the project that chose otherwise than a checklist item is named next to the item, not overridden.
+4. Project decisions win: an ADR or `CLAUDE.md` of the project that chose otherwise than a checklist item is named next to the item, not overridden. A standing decision of the author in `~/.claude/rules/` that switches a class of items off goes further: kickoff writes those items to the plan as `n/a` with the reason «решение автора YYYY-MM-DD», and no mode shows them, asks about them or counts them as open.
 5. Everything said to the author is in Russian.
