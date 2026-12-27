@@ -59,9 +59,9 @@
 ## Documentation Style
 Prose a human reads — chat, HTML reports, letters to colleagues, review reports, PR text — is governed by `~/.claude/rules/response-style.md` in any medium, not by this section; its Scope draws the human-read / agent-read line. This section sets the form of `.md` files, and for agent-read ones (specs, ADRs, plans, rules, skills) it is the prose rule too — plus **§Terminology and §Syntax rule 2 (one concept — one term) of that file**, for the reason its Scope gives.
 
-**Density is governed everywhere by `~/.claude/rules/prose-density.md`** — chat, documents, pages, messages alike, so it is not a crossover but a layer above both. Two tests: a claim whose opposite nobody would ever assert is deleted, and a layout is never padded to symmetry. The second is the one that matters, because it fires when the container count is chosen and no later deletion pass can recover it; the case it was written on is recorded there. "No restating the obvious" below is the first test stated as taste — the runnable form, down to the single sentence, lives in that file and not here.
-- Write for senior engineers: no intros, no "overview" sections, no restating the obvious
-- No marketing voice, no "comprehensive"/"robust"/"seamless"/"seamlessly"
+**Density is governed everywhere by `~/.claude/rules/prose-density.md`** — chat, documents, pages, messages alike, so it is not a crossover but a layer above both. Two tests: a claim whose opposite nobody would ever assert is deleted, and a layout is never padded to symmetry. The second is the one that matters, because it fires when the container count is chosen and no later deletion pass can recover it; the case it was written on is recorded there.
+- Write for senior engineers: no intros, no "overview" sections
+- No "comprehensive"/"robust"/"seamless"/"seamlessly"
 - Lead with the decision/fact, then the why in one line — not a paragraph
 - ADRs: Context (2-3 lines) → Decision (1 line) → Consequences (bullets), and at least one `- **Rejected: <phrase>.** <reasoning>` naming an alternative somebody would actually propose — nothing rejected means it is not an ADR (docblock, runbook or spec instead). Nothing else. Template, enforcing test and the recipe for an existing corpus: `/docs-for-agents` §ADR contract
 - No tables of contents, no "Summary" sections that repeat the body — except the opening verdict and the question map of a report (`~/.claude/rules/report-structure.md` §1–§2; why they are exempt: `prose-density.md` §What the rule does NOT license).
@@ -131,16 +131,11 @@ When faced with two implementation approaches:
 **ALWAYS choose option 2.** Never recommend the quick hack, and never hand the author a choice between the correct approach and the quick one — that choice is made here. Where `/brainstorming` puts a gate, the correct approach is what goes up for approval, with the decisions behind it already taken. If the correct approach requires significant refactoring, that scope goes into the design for approval — found mid-task, stop and re-classify (`/brainstorming`); never downgrade to a shortcut to "save time."
 
 Rules:
-- NEVER cut corners or take shortcuts to save tokens — quality and correctness are always the priority
+- NEVER cut corners or take shortcuts to save tokens
 - Always research the framework's intended way of doing things before implementing: check base classes, interfaces, traits, and existing patterns in the upper layers of the architecture
-- Do things THE RIGHT WAY, not the fast way — if a framework provides a built-in mechanism (middleware, service providers, form requests, events, etc.), use it instead of ad-hoc solutions
-- Don't simplify or omit steps just because the explanation or implementation is long — thoroughness matters
-
-Applies to: framework patterns (built-in middleware/guards/interceptors, not ad-hoc), design patterns (proper abstractions, not inline shortcuts), error handling (proper hierarchy, not catch-all), data flow (correct layer boundaries), testing (proper mocks/fixtures, not test-only hacks in production code).
-
-## Thinking & Analysis
-- Never rush analysis; consider edge cases, side effects, and architectural implications
-- When analyzing code or debugging, explore ALL relevant paths, not just the obvious one
+- If a framework provides a built-in mechanism (middleware, guards, interceptors, service providers, form requests, events), use it instead of an ad-hoc solution
+- Don't simplify or omit steps just because the explanation or implementation is long
+- Errors go through an exception hierarchy, not a catch-all; no test-only hacks in production code
 - Prefer thorough investigation over quick assumptions
 
 ## Open projects in the IDE

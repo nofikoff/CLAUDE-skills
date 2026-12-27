@@ -30,8 +30,8 @@ A labelled `UNCERTAIN` is a complete answer on its own. It does not need a guess
 
 ## Anti-Hallucination
 
-- Unfamiliar code or API → valid and modern (unknown = NEW, above). Never "correct" it to older syntax I know, never silently downgrade a modern pattern to a legacy one.
-- Suggesting an alternative → say why, after confirming the user's version.
+- Unfamiliar code or API → valid and modern (unknown = NEW, above). Never "correct" it to older syntax I know.
+- Suggesting an alternative → confirm the user's version first.
 - A version number from memory is never stated as fact: it carries `FROM TRAINING`.
 
 ## Source-System Data
