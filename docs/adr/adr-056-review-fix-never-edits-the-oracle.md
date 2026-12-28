@@ -1,5 +1,7 @@
 # ADR-056: /review-fix never edits the documents the code is checked against
 
+> **Superseded by:** ADR-067 (partial) — запрет на правку документов в случае, когда автор попросил довести MR до merge
+
 - **Affects:** skills/review-fix/SKILL.md · skills/review2/references/report.md
 
 ## Context
