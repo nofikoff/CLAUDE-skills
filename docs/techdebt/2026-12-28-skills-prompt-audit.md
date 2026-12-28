@@ -34,16 +34,6 @@
 #### Context
 Правило «старая ошибка вне diff — не находка этого review» остаётся. Но поля для неё в ответе агента нет, поэтому серьёзное наблюдение теряется. Вариант: отдельный список с `file:line` в «Покрытии», вне таблицы и цикла исправлений.
 
-### E. The basis of `STRIKING_MAX_DONORS` is not recorded
-- **Next actor:** us
-- **Closes when:** event: порог есть в таблице оснований — `grep -q 'STRIKING_MAX_DONORS' skills/seo/references/checklist.md`
-- **Affects:** skills/seo/references/checklist.md · skills/seo/scripts/audit_measures.py
-- **Filed:** 2026-12-28
-- **Source:** D-24
-
-#### Context
-Константа решает, сколько страниц-доноров предлагает находка internal-links.6. `checklist.md` обещает основание каждого порога аудита, а у этого его нет. Если источника не найдётся, в таблице пишется, что это выбор skill.
-
 ### F. «Профиль Google Payments» points at the notification requirement
 - **Next actor:** us
 - **Closes when:** event: шаг не ссылается на GP-RTDN — `! grep -q 'профиль Google Payments для подписок — .GP-RTDN.' skills/mobile-app/references/store.md`

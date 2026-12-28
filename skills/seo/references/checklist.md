@@ -73,6 +73,7 @@
 | `GSC_MAX_AGE_DAYS` | выбор скилла: окно снимка — 90 дней с лагом 3 дня (`gsc_fetch.py`), неделя меняет в нём мало |
 | `STRIKING_POSITION` | `BOBBINK-ADVICE` |
 | `STRIKING_MIN_IMPRESSIONS` | выбор скилла: порядка одного показа в день за окно снимка; ниже позиция страницы — шум выборки |
+| `STRIKING_MAX_DONORS` | выбор скилла, в `BOBBINK-CASE` числа нет; порог режет только список доноров в находке, который идёт по убыванию показов, и на отбор страниц не влияет |
 | `LINKS_PER_PAGE_MAX` | выбор скилла; опубликованной нормы Google на 2026-10-16 не нашлось |
 | `PREVIEW_MIN_WIDTH` | `GOOGLE-DISCOVER`: «At least 1200 px wide» |
 | `PAGERANK_NOTABLE` | выбор скилла |
