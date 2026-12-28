@@ -1,7 +1,7 @@
 # duet-mailbox: после хода Duet один MCP-запрос остаётся открытым
 
 - **Next actor:** us
-- **Closes when:** event: остановка почтового ящика после вызова инструмента из Duet не пишет `CancelledError` в `~/.claude/duet-mailbox/logs/mailbox.log` — `launchctl kickstart -k gui/$(id -u)/local.claude.duet-mailbox`, затем `grep -c CancelledError` по логу не растёт
+- **Closes when:** event: остановка с открытым запросом Duet не пишет traceback `CancelledError`, и это держит тест — `grep -q 'def test_a_request_left_open_stops_without_a_traceback' mcp/duet-mailbox/tests/test_server.py`
 - **Affects:** mcp/duet-mailbox/server.py · mcp/duet-mailbox/duet_mailbox/http.py
 - **Filed:** 2026-12-21
 - **Source:** приёмка пакета 023, 2026-12-20 (`specs/023-duet-mailbox/tasks.md` Progress Log, main.step-5.2-6.2)
@@ -16,5 +16,6 @@
 
 ## Definition of Done
 
-- [ ] тест: открытый запрос того же вида не мешает остановке и не даёт traceback
+- [ ] тест `test_a_request_left_open_stops_without_a_traceback`: открытый запрос того же вида не мешает остановке и не даёт traceback
+- [ ] вживую: после вызова инструмента из Duet и `launchctl kickstart -k gui/$(id -u)/local.claude.duet-mailbox` число строк `CancelledError` в `~/.claude/duet-mailbox/logs/mailbox.log` не растёт
 - [ ] `contracts/duet-tools.md` или README называет, как вход отвечает на этот запрос
