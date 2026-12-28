@@ -12,14 +12,18 @@ Bugs often manifest deep in the call stack (git init in wrong directory, file cr
 digraph when_to_use {
     "Bug appears deep in stack?" [shape=diamond];
     "Can trace backwards?" [shape=diamond];
-    "Fix at symptom point" [shape=box];
-    "Trace to original trigger" [shape=box];
-    "BETTER: Also add defense-in-depth" [shape=box];
+    "Fix at the last point you control" [shape=box];
+    "Trace to original trigger, fix there" [shape=box];
+    "Another caller bypasses the fix?" [shape=diamond];
+    "Add one check (defense-in-depth.md)" [shape=box];
+    "Done" [shape=doublecircle];
 
     "Bug appears deep in stack?" -> "Can trace backwards?" [label="yes"];
-    "Can trace backwards?" -> "Trace to original trigger" [label="yes"];
-    "Can trace backwards?" -> "Fix at symptom point" [label="no - dead end"];
-    "Trace to original trigger" -> "BETTER: Also add defense-in-depth";
+    "Can trace backwards?" -> "Trace to original trigger, fix there" [label="yes"];
+    "Can trace backwards?" -> "Fix at the last point you control" [label="no - dead end"];
+    "Trace to original trigger, fix there" -> "Another caller bypasses the fix?";
+    "Another caller bypasses the fix?" -> "Add one check (defense-in-depth.md)" [label="yes"];
+    "Another caller bypasses the fix?" -> "Done" [label="no"];
 }
 ```
 
@@ -98,10 +102,10 @@ npm test 2>&1 | grep 'DEBUG git init'
 
 If something appears during tests but you don't know which test:
 
-Use the bisection script `find-polluter.sh` in this directory:
+Run `find-polluter.sh` from the project root; `TEST_CMD` selects the runner (default `npm test --`):
 
 ```bash
-bash ./find-polluter.sh '.git' 'src/**/*.test.ts'
+bash ~/.claude/skills/systematic-debugging/find-polluter.sh '.git' 'src/**/*.test.ts'
 ```
 
 Runs tests one-by-one, stops at first polluter. See script for usage.
@@ -121,37 +125,11 @@ Runs tests one-by-one, stops at first polluter. See script for usage.
 
 **Fix:** Made tempDir a getter that throws if accessed before beforeEach
 
-**Also added defense-in-depth:**
-- Layer 1: Project.create() validates directory
-- Layer 2: WorkspaceManager validates not empty
-- Layer 3: NODE_ENV guard refuses git init outside tmpdir
-- Layer 4: Stack trace logging before git init
+**Second check:** NODE_ENV guard refuses git init outside tmpdir, because tests with mocks reach it without that setup
 
-## Key Principle
+## When the Trace Ends
 
-```dot
-digraph principle {
-    "Found immediate cause" [shape=ellipse];
-    "Can trace one level up?" [shape=diamond];
-    "Trace backwards" [shape=box];
-    "Is this the source?" [shape=diamond];
-    "Fix at source" [shape=box];
-    "Add validation at each layer" [shape=box];
-    "Bug impossible" [shape=doublecircle];
-    "NEVER fix just the symptom" [shape=octagon, style=filled, fillcolor=red, fontcolor=white];
-
-    "Found immediate cause" -> "Can trace one level up?";
-    "Can trace one level up?" -> "Trace backwards" [label="yes"];
-    "Can trace one level up?" -> "NEVER fix just the symptom" [label="no"];
-    "Trace backwards" -> "Is this the source?";
-    "Is this the source?" -> "Trace backwards" [label="no - keeps going"];
-    "Is this the source?" -> "Fix at source" [label="yes"];
-    "Fix at source" -> "Add validation at each layer";
-    "Add validation at each layer" -> "Bug impossible";
-}
-```
-
-**NEVER fix just where the error appears.** Trace back to find the original trigger.
+The fix goes to the original trigger, not to the line where the error appeared. A trace that ends outside your code (a vendor, the platform) → fix at the last point you control, and say in the report that the trigger itself remains.
 
 ## Stack Trace Tips
 
@@ -159,11 +137,3 @@ digraph principle {
 **Before operation:** Log before the dangerous operation, not after it fails
 **Include context:** Directory, cwd, environment variables, timestamps
 **Capture stack:** `new Error().stack` shows complete call chain
-
-## Real-World Impact
-
-From debugging session (2025-10-03):
-- Found root cause through 5-level trace
-- Fixed at source (getter validation)
-- Added 4 layers of defense
-- 1847 tests passed, zero pollution

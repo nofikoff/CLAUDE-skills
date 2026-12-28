@@ -110,55 +110,21 @@ just landed. (Where `TaskCreate` exists — subagents, older models — drive th
    correct way, never a shortcut beside it (`~/.claude/CLAUDE.md` §Code Quality Philosophy). A
    decision design grounds settle is taken inside the approach, as in bounded step 3; where they
    settle the approach itself, present that one with the alternatives it beat and why
-4. **Present design** — in sections scaled to their complexity, approval after each section
-5. **Get approval of the design as a whole**
+4. **Present the full design** — every section in one message, each scaled to its complexity
+5. **Get approval of the design as a whole** — asked once; STOP and wait for an explicit yes
 6. **Hand off to `/speckit-specify`** (After the design is approved, below)
 7. **Continue the pipeline** — the sequence in `~/.claude/rules/spec-kit.md` §Spec Kit command set, from
    `clarify` on
 8. **File the closed alternatives** — an option rejected here that someone will re-propose is an ADR;
    the measurements behind the choice are the package's `research.md`
 
-## Process Flow
+## Terminal States
 
-```dot
-digraph brainstorming {
-    "Classify: spike / bounded / architectural" [shape=diamond];
-    "Present question + probe (2-3 sentences)" [shape=box];
-    "Ask clarifying questions (bounded)" [shape=box];
-    "Present short design in chat" [shape=box];
-    "Human approves?" [shape=diamond];
-    "Investigate; report recommendation" [shape=doublecircle];
-    "Implement via normal workflow (no package)" [shape=doublecircle];
-    "Explore project context" [shape=box];
-    "Ask clarifying questions" [shape=box];
-    "Propose 2-3 approaches" [shape=box];
-    "Present design sections" [shape=box];
-    "User approves design?" [shape=diamond];
-    "Invoke /speckit-specify with the agreed design" [shape=doublecircle];
-    "Hidden complexity? Upgrade path" [shape=box];
-
-    "Classify: spike / bounded / architectural" -> "Present question + probe (2-3 sentences)" [label="spike"];
-    "Classify: spike / bounded / architectural" -> "Ask clarifying questions (bounded)" [label="bounded"];
-    "Classify: spike / bounded / architectural" -> "Explore project context" [label="architectural"];
-    "Present question + probe (2-3 sentences)" -> "Human approves?";
-    "Ask clarifying questions (bounded)" -> "Present short design in chat";
-    "Present short design in chat" -> "Human approves?";
-    "Human approves?" -> "Investigate; report recommendation" [label="spike: yes"];
-    "Human approves?" -> "Implement via normal workflow (no package)" [label="bounded: yes"];
-    "Hidden complexity? Upgrade path" -> "Classify: spike / bounded / architectural";
-    "Explore project context" -> "Ask clarifying questions";
-    "Ask clarifying questions" -> "Propose 2-3 approaches";
-    "Propose 2-3 approaches" -> "Present design sections";
-    "Present design sections" -> "User approves design?";
-    "User approves design?" -> "Present design sections" [label="no, revise"];
-    "User approves design?" -> "Invoke /speckit-specify with the agreed design" [label="yes"];
-}
-```
-
-**Terminal states are path-bound.** Architectural: the ONLY command you invoke after the design is
-approved is `/speckit-specify` — not an implementation skill, not a file write. Bounded: after
-approval, implementation proceeds directly; no package, no design document. Spike: the terminal state is a reported
-recommendation.
+- **Architectural:** the first command after the approval is `/speckit-specify`, never an
+  implementation skill, and the design is not written to a file by hand. Steps 7-8 come after
+  that command.
+- **Bounded:** after approval, implementation proceeds directly; no package, no design document.
+- **Spike:** a reported recommendation.
 
 ## The Process
 
@@ -195,22 +161,13 @@ work, context plus a few questions plus a short in-chat design is the whole proc
 **Presenting the design:**
 
 - Once you believe you understand what you're building, present the design
-- Scale each section to its complexity: a few sentences if straightforward, up to 200-300 words if
-  nuanced
-- Ask after each section whether it looks right so far
+- Scale each section to its complexity: a few sentences where it is straightforward, as much as the
+  decision needs where it is nuanced
+- Present the whole design, then ask for approval once; no question after each section
 - Only what they said goes in as theirs. Anything you filled in — a default, a library, a limit —
   goes in as your proposal with its reason. This holds on the bounded path too.
 - Cover: architecture, components, data flow, error handling, testing
 - Be ready to go back and clarify if something doesn't make sense
-
-**Design for isolation and clarity:**
-
-- Break the system into smaller units that each have one clear purpose, communicate through
-  well-defined interfaces, and can be understood and tested independently
-- For each unit, you should be able to answer: what does it do, how do you use it, what does it
-  depend on?
-- Can someone understand what a unit does without reading its internals? Can you change the
-  internals without breaking consumers? If not, the boundaries need work.
 
 **Working in existing codebases:**
 

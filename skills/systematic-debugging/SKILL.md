@@ -279,18 +279,19 @@ If systematic investigation reveals issue is truly environmental, timing-depende
 These techniques are part of systematic debugging and available in this directory:
 
 - **`root-cause-tracing.md`** - Trace bugs backward through call stack to find original trigger
-- **`defense-in-depth.md`** - Add validation at multiple layers after finding root cause
+- **`defense-in-depth.md`** - When a second check beside the fix at the source is worth adding
 - **`condition-based-waiting.md`** - Replace arbitrary timeouts with condition polling
-- **`find-polluter.sh`** - Bisect a test suite to find which test leaks state (`TEST_CMD` selects the runner)
+- **`find-polluter.sh`** - Run test files one by one to find which leaks state (`TEST_CMD` selects the runner)
 
 ---
 
 ## Local wiring
 
-Everything above is upstream except three lines: Phase 4 step 1's pointer to the unvendored
+Everything above is upstream except four lines: Phase 4 step 1's pointer to the unvendored
 `test-driven-development` skill is replaced by its rule inline, the `verification-before-completion`
-reference drops its `superpowers:` namespace, and the `find-polluter.sh` bullet is added (see
-`~/.claude/vendor/superpowers/UPSTREAM.md`). This section is local.
+reference drops its `superpowers:` namespace, the `defense-in-depth.md` bullet is reworded, and the
+`find-polluter.sh` bullet is added (see `~/.claude/vendor/superpowers/UPSTREAM.md`). This section is
+local.
 
 **Phase 3 output is labelled** with the diagnosis labels of `~/.claude/rules/epistemic.md`
 (`VERIFIED:` / `HYPOTHESIS:`). A hypothesis stated without its label reaches the user as a finding, and that is how a guess ends up

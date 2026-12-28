@@ -2,24 +2,23 @@
 
 ## Overview
 
-When you fix a bug caused by invalid data, adding validation at one place feels sufficient. But that single check can be bypassed by different code paths, refactoring, or mocks.
+When bad data causes a bug, the fix goes to the source of that data, and one fix there is the default.
 
-**Core principle:** Validate at EVERY layer data passes through. Make the bug structurally impossible.
+**Core principle:** Fix once, at the source. Add a second check only where another caller that exists today can bring the bad value to the same place without passing the fix.
 
-## Why Multiple Layers
+"Somebody might call it differently later" is not such a caller: nothing can exercise that check, and the diff grows by a change nobody asked for.
 
-Single validation: "We fixed the bug"
-Multiple layers: "We made the bug impossible"
+## Applying the Pattern
 
-Different layers catch different cases:
-- Entry validation catches most bugs
-- Business logic catches edge cases
-- Environment guards prevent context-specific dangers
-- Debug logging helps when other layers fail
+1. **Trace the data flow** to the source and fix it there (`root-cause-tracing.md`).
+2. **List the callers** of the place that failed. All of them pass through the fix → stop here.
+3. **One of them does not** → add one check at the point those callers share, and name that caller in the report.
+4. **Test the second check** by calling through that caller with the bad value.
+5. **Remove the debug logging** added for the investigation.
 
-## The Four Layers
+## Where the Second Check Can Sit
 
-### Layer 1: Entry Point Validation
+### Entry Point
 **Purpose:** Reject obviously invalid input at API boundary
 
 ```typescript
@@ -37,7 +36,7 @@ function createProject(name: string, workingDirectory: string) {
 }
 ```
 
-### Layer 2: Business Logic Validation
+### Business Logic
 **Purpose:** Ensure data makes sense for this operation
 
 ```typescript
@@ -49,7 +48,7 @@ function initializeWorkspace(projectDir: string, sessionId: string) {
 }
 ```
 
-### Layer 3: Environment Guards
+### Environment Guard
 **Purpose:** Prevent dangerous operations in specific contexts
 
 ```typescript
@@ -69,31 +68,7 @@ async function gitInit(directory: string) {
 }
 ```
 
-### Layer 4: Debug Instrumentation
-**Purpose:** Capture context for forensics
-
-```typescript
-async function gitInit(directory: string) {
-  const stack = new Error().stack;
-  logger.debug('About to git init', {
-    directory,
-    cwd: process.cwd(),
-    stack,
-  });
-  // ... proceed
-}
-```
-
-## Applying the Pattern
-
-When you find a bug:
-
-1. **Trace the data flow** - Where does bad value originate? Where used?
-2. **Map all checkpoints** - List every point data passes through
-3. **Add validation at each layer** - Entry, business, environment, debug
-4. **Test each layer** - Try to bypass layer 1, verify layer 2 catches it
-
-## Example from Session
+## Example
 
 Bug: Empty `projectDir` caused `git init` in source code
 
@@ -103,20 +78,6 @@ Bug: Empty `projectDir` caused `git init` in source code
 3. `WorkspaceManager.createWorkspace('')`
 4. `git init` runs in `process.cwd()`
 
-**Four layers added:**
-- Layer 1: `Project.create()` validates not empty/exists/writable
-- Layer 2: `WorkspaceManager` validates projectDir not empty
-- Layer 3: `WorktreeManager` refuses git init outside tmpdir in tests
-- Layer 4: Stack trace logging before git init
+**Fix at the source:** the test setup's `tempDir` became a getter that throws when read before `beforeEach`.
 
-**Result:** All 1847 tests passed, bug impossible to reproduce
-
-## Key Insight
-
-All four layers were necessary. During testing, each layer caught bugs the others missed:
-- Different code paths bypassed entry validation
-- Mocks bypassed business logic checks
-- Edge cases on different platforms needed environment guards
-- Debug logging identified structural misuse
-
-**Don't stop at one validation point.** Add checks at every layer.
+**Second check:** the environment guard in `gitInit`, because tests with mocks reach it without going through that setup.

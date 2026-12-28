@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Bisection script to find which test creates unwanted files/state
-# Usage: ./find-polluter.sh <file_or_dir_to_check> <test_pattern>
+# Runs test files one by one to find which creates unwanted files/state
+# Usage, from the project root: ./find-polluter.sh <file_or_dir_to_check> <test_pattern>
 # Example: ./find-polluter.sh '.git' 'src/**/*.test.ts'
 #
 # TEST_CMD selects the runner (default: `npm test --`). The test file is appended to it, so the
