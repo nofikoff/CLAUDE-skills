@@ -396,7 +396,7 @@ constraints there are part of the step's specification. Return ONLY:
 ```
 ```
 
-Append a second block when a bundle envelope just returned: its `details.observations` as a numbered list, each marked "verify independently" with one line on what it would break if false. Nothing else checks what the implementer decided where the plan was silent — the plan cannot, and the final review reads code, not envelopes — and this block is where the findings usually are.
+Append a second block when a bundle envelope just returned: its `details.observations` as a numbered list, each marked "verify independently" with one line on what it would break if false. With that block the return shape in the prompt gets a second field, or `Return ONLY` leaves the answers nowhere to go: `{"steps": [...], "claims": [{"n": 1, "holds": true | false, "evidence": "path:line — ..."}]}`. Nothing else checks what the implementer decided where the plan was silent — the plan cannot, and the final review reads code, not envelopes — and this block is where the findings usually are.
 
 A verifier's report is a set of claims. Check the load-bearing ones against the tree before acting — those that change a step's paths, a contract or the next dispatch; a one-line `grep` settles most.
 
@@ -414,10 +414,10 @@ C asks whether the build matches what was agreed; R asks whether the code is any
 
 ### T1. Full suite after a scoped run
 
-`state.test_full_scoped` true → some bundle ran a subset, so nothing has run the whole suite on this code. Run `test_full` (plan-format.md §Gate-command discovery) once, through Bash `run_in_background`: it may exceed the foreground limit.
+`state.test_full_scoped` true → some dispatch ran a subset (a bundle, or a review-fix before this resume), so nothing has run the whole suite on this code. Run `test_full` (plan-format.md §Gate-command discovery) once, through Bash `run_in_background`: it may exceed the foreground limit.
 
 - Green → `state.test_full_scoped = false`, persist, print `full-suite: зелёный после суженных прогонов`.
-- Red → one `implementer` dispatch through «Prompt: implementer review-fix», `FINDINGS BLOCK` holding the failing output, `kind=full-suite-fix`, handled as an R3 iteration without touching `review_attempts`. Then run the suite again. Red again → `BLOCKED: GATE_FAILURE_3X` with the gate and the tail of the output.
+- Red → one `implementer` dispatch through «Prompt: implementer review-fix», `FINDINGS BLOCK` holding the failing output, `kind=full-suite-fix`, handled as an R3 iteration without touching `review_attempts` or `test_full_scoped`: only a green suite here clears the flag, so a stop below is met again on resume. Then run the suite again. Red again → `BLOCKED: GATE_FAILURE_3X` with the gate and the tail of the output.
 
 ### C1. Run /speckit-converge (Spec Kit packages only)
 
@@ -493,9 +493,14 @@ Skill("review2", "<scope> prev <state.last_review_report>")   # every later atte
   - Parse the LAST ```` ```json ```` block as the **single-step** envelope of `~/.claude/agents/implementer.md` §Single-step mode envelope:
     - `STAGE_DONE` → requires `sha` and `step_id == "review"`, else `ENVELOPE_VIOLATION`.
     - `BLOCKED` → flat `{category, message, details}`; escalate as `BLOCKED: <category>`, its root `details` becoming `blocker.details`. `NEEDS_DECISION` / `NEEDS_MANUAL_VERIFICATION` → escalate under that status.
+    - `test_full_scope`, before any escalation: other than `"full"`, or absent → `state.test_full_scoped = true`; `"full"` on a `STAGE_DONE` → `false`, because that suite ran on every fix the loop has made so far. Persist; F0 acts on it.
   - Re-run R1 + R2 and re-evaluate the loop condition.
 
 ## Phase 4 — Finale
+
+### F0. Full suite after a scoped review-fix
+
+`state.test_full_scoped` true → the last review-fix ran a subset, so the final code has not met the whole suite. Run T1 once more, now. Green at once → F1. Its red branch committed a fix → back to R1 after the green rerun: no review has read that commit.
 
 ### F1. Session Map sanity check
 
@@ -515,7 +520,7 @@ DONE: план завершён.
   последний commit: <state.last_commit_sha>
 <the report at state.last_review_report has a «Для соседнего репо» section:>  для соседнего репо: <N> блоков<, из них [security]: K> — вне fix loop, правка у соседа; отчёт в «Документах»
 <state.verify_skipped non-empty:>  без spec-verify (verifier умер): <step ids>
-<some envelope reported a subset:>  test_full: группы запускали подмножество, полный набор прошёл один раз перед review
+<some envelope reported a subset:>  test_full: часть запусков шла на подмножестве, полный набор прошёл <перед review | после исправлений по review | перед review и после исправлений>
 
 <Spec Kit package: the gate: lines of gates.sh status run now, one per gate; C1 skipped → its reason instead>
 
@@ -534,7 +539,7 @@ Directly under the summary, run and print as-is:
 python3 ~/.claude/skills/orchestrate-plan/scripts/where_time_went.py
 ```
 
-It reads this session's transcript: a line per subagent, then the summed subagent time split by what consumed it, all off record timestamps — no agent is asked, since none has a clock between turns. Read two numbers across runs: implementer dispatches against bundles (each extra one is a re-dispatch; the causes are in the observations entries), and the gate share. `test_full` runs once per bundle (`~/.claude/agents/implementer.md` §TDD discipline), so a high share now points at the suite itself or at `test_quick` filters grown too wide, not at the cadence; while it still ran per step, the run the script was written against spent 16 % of summed subagent time on the suite against 72 % in inference.
+It reads this session's transcript: a line per subagent, then the summed subagent time split by what consumed it, all off record timestamps — no agent is asked, since none has a clock between turns. Read two numbers across runs: implementer dispatches against bundles (each extra one is a re-dispatch; the causes are in the observations entries), and the gate share. `test_full` runs once per bundle (`~/.claude/agents/implementer.md` §TDD discipline), so a high share points at the suite itself or at `test_quick` filters grown too wide, not at the cadence.
 
 It never blocks the finale: any failure prints one line and exits 0.
 
@@ -638,7 +643,7 @@ Numbering that is not the dependency order means a hand-written map (B5). The ru
 | `SECURITY_FINDING` | R2 | Прочитай security-строки. Исправлять — запусти: цикл исправлений пойдёт на этом отчёте. ЛИБО отклони находку записью в ADR или spec пакета, commit, запусти: пойдёт новый review. Находка уйдёт в «Что здесь НЕ проблема», строка гипотезы закроется заметкой в «Гипотезы» |
 | `REVIEW_NOT_CONVERGING` | R3 | Разбери findings, почини руками, прими через `accept-drift`: счётчик попыток обнулится |
 | `SESSION_MAP_NOT_FULLY_CLOSED` | F1 | Запусти: L1 вернёт прогон к незакрытой строке |
-| `GATE_FAILURE_3X` | implementer/T1 | Почини руками в commit с маркером `[plan: <step_id>]`: шаг закроется. ЛИБО устрани причину и запусти: шаг повторится. Правки упавшего шага — в stash из сообщения |
+| `GATE_FAILURE_3X` | implementer/T1/F0 | Почини руками в commit с маркером `[plan: <step_id>]`: шаг закроется. ЛИБО устрани причину и запусти: шаг повторится. Правки упавшего шага — в stash из сообщения |
 | `SPEC_CONFLICT` | implementer | Поправь план, commit, запусти |
 | `EXTERNAL_DEPENDENCY` | implementer | Выдай ключ или доступ, запусти |
 | `SCOPE_VIOLATION` | implementer/hook | Расширь `allowed_paths` в плане, commit, запусти: B4 пересчитает lease |
@@ -692,7 +697,7 @@ CONTEXT:
   last commit: {state.last_commit_sha}
   spec trailer: Spec: {NNN}
 
-ALLOWED PATHS: **/* — /review2 covered the whole diff of this run; change only files a finding names.
+ALLOWED PATHS: **/* — /review2 covered the whole diff of this run; change only what a finding's fix and its regression test need.
 GATE COMMANDS: {commands from plan-format.md §Gate-command discovery}
 
 PROCESS:
@@ -708,7 +713,7 @@ PROCESS:
      finding by `file:line` and defect (/commit §Format) — the report lives in gitignored
      scratch, so a message that only points at /review2 tells the next reader nothing.
 
-CONTRACT: ~/.claude/agents/implementer.md — review-fix mode. Return its single-step envelope with step_id "review".
+CONTRACT: ~/.claude/agents/implementer.md — review-fix mode. Return its single-step envelope with step_id "review", including test_full_scope and details.observations.
 ```
 
 `spec trailer:` follows the bundle prompt's rule.

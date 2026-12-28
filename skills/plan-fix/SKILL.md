@@ -110,5 +110,5 @@ After every item is closed, print:
 
 - Edit ONLY the plan file and its artifact set (§0.4).
 - Never run `/plan next`, `/plan commit` or `/orchestrate-plan`; execution is a separate, explicit step.
-- Work autonomously — no confirmations, no partial passes. The only stops are the renumbering guard (§4a) and genuine trade-off forks (§3).
+- Work autonomously — no confirmations, no partial passes. The only stops are §0's (no review in the conversation, a plan path that cannot be resolved) and the renumbering guard (§4a); a trade-off fork is listed under «Требует решения автора» (§3) and the pass goes on.
 - Never commit; that is the user's or `/commit`'s.

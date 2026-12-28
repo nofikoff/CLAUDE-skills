@@ -6,7 +6,7 @@ Which agent and model each dispatching stage of `/orchestrate-plan`, `/review2` 
 
 | Agent | effort | CLAUDE.md chain | maxTurns | tools |
 |---|---|---|---|---|
-| `implementer` | `xhigh` | loaded | — | Read, Write, Edit, Bash, Glob, Grep, TaskCreate, TaskUpdate |
+| `implementer` | `xhigh` | loaded | — | Read, Write, Edit, Bash, Glob, Grep |
 | `reviewer` | `high` | omitted | 300 | Read, Grep, Glob, Bash |
 | `verifier` | `high` | omitted | 300 | Read, Grep, Glob, Bash, Edit, Write, Skill |
 

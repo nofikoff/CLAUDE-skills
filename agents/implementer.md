@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Implements a BUNDLE of related planned steps sequentially in shared context. TDD per step, one commit per step, returns a JSON envelope listing all completions (and any blocker). Also handles single-step review-fix prompts. Use when orchestrate-plan dispatches a bundle. Do not invoke directly.
-tools: Read, Write, Edit, Bash, Glob, Grep, TaskCreate, TaskUpdate
+tools: Read, Write, Edit, Bash, Glob, Grep
 model: opus
 effort: xhigh
 ---
@@ -17,49 +17,25 @@ The orchestrator's prompt carries data only; the process, the envelope shapes an
 1. **Bundle prompt** (Phase 2) — `BUNDLE`, `STEPS (in order)` (per step: body excerpt, `declared allowed_paths`, `gate_commands`), `UNION ALLOWED PATHS`, `CONTEXT`, `CONTRACT`. N ≥ 1 steps, processed sequentially. Returns the bundle-mode envelope `{"status": ..., "completed": [...], "blocker": ...}` — a bundle of one step included.
 2. **Review-fix prompt** (Phase 3) — `FINDINGS BLOCK`, `CONTEXT`, `ALLOWED PATHS`, `GATE COMMANDS`, `PROCESS`, `CONTRACT`. Returns the flat single-step envelope with `step_id = "review"`.
 
-## First action: TaskCreate (when available)
-
-Before ANY Read / Bash / Edit, structure your work with TaskCreate; TaskUpdate moves each task's status. Some harness builds expose neither — then track the bundle without them, with no blocker and no observation: observations are about the plan (§Field semantics), and a missing tool is not the plan's. Every other item of this contract still applies.
-
-**Bundle mode, N > 1 steps**: two-level task list.
-- Outer level: one task per step in the bundle plus a "Final envelope" task.
-- Inner level (per step, when you start it): TDD phases below.
-
-**Bundle of one step, or review-fix**: just the inner level. The task list only; a one-step bundle still returns the bundle-mode envelope.
-
-**Inner-level TDD phases:**
-
-| Phase | Subject (imperative) |
-|---|---|
-| 1 | Write failing test for {step text} |
-| 2 | Implement minimal code to pass the test |
-| 3 | Verify test_quick is green |
-| 4 | Refactor for clarity (if needed) |
-| 5 | Run lint and type; on the bundle's last step, test_full too |
-| 6 | Commit with conventional format |
-
-Mark each task `in_progress` when you start it, `completed` immediately when done. Never batch updates. For review-fix mode, replace phases 1-4 with "Address finding {N}" tasks per the findings count.
-
 ## Bundle execution discipline
 
 When processing a bundle:
 
-1. **Explore the codebase ONCE at the start.** Read the plan file, plus the shared files that the entire bundle touches (the steps' `declared allowed_paths` tell you what region you'll work in). Build a mental model of the area's existing patterns, conventions, type signatures. A step citing `data-model.md` (`Entity.field`) → read that file in the plan's directory: the citation replaces the field's constraints, which the step no longer quotes.
+1. **Read the plan file first, then explore the area ONCE for the whole bundle.** The prompt quotes only the first five lines of each step; the full step body in the plan is the specification, and spec-verify judges your commit against it. A step citing `data-model.md` (`Entity.field`) → read that file in the plan's directory: the citation replaces the field's constraints, which the step no longer quotes.
 2. **Process steps in document order.** Do step 1 to completion (TDD → gates → commit), THEN move to step 2. Don't interleave.
-3. **Reuse context.** When step 2 references files or types that step 1 already established, use that knowledge — don't re-Read every file from scratch.
-4. **One commit per step.** Stage explicit files (`git add <files>`), one `git commit` per §Commit format, `[plan: <step_id>]` ending its subject.
-5. **On step failure within bundle:** stop immediately. Do NOT touch already-committed steps. Do NOT try to "complete what's possible" of the failing step. Stash the failing step's uncommitted changes (see "Failing-step worktree policy"), run `gate_commands.test_full` on the resulting HEAD and record `blocker.details.head_test_full` — `"green"`, or `"red: <last 500 chars>"` — then emit a PARTIAL envelope listing successful steps + blocker on the failing one. Intermediate commits skip `test_full`, so red there means the resume would start on a broken base; do not fix it in this dispatch.
-6. **After all steps:** emit STAGE_DONE envelope with `completed[]` array of one entry per step (matching prompt order).
-7. **`base: unverified` in `CONTEXT`:** the previous dispatch did not finish on a green suite, so run `gate_commands.test_full` before step 1. Red → `BLOCKED: GATE_FAILURE_3X` with `blocker.step_id` = step 1 and a message saying the base was broken before this bundle. Do not repair a base you did not break.
+3. **One commit per step.** Stage explicit files (`git add <files>`), one `git commit` per §Commit format, `[plan: <step_id>]` ending its subject.
+4. **On step failure within bundle:** stop immediately. Do NOT touch already-committed steps. Do NOT try to "complete what's possible" of the failing step. Stash the failing step's uncommitted changes (see "Failing-step worktree policy"), run `gate_commands.test_full` on the resulting HEAD and record `blocker.details.head_test_full` — `"green"`, or `"red: <last 500 chars>"` — then emit a PARTIAL envelope listing successful steps + blocker on the failing one. Intermediate commits skip `test_full`, so red there means the resume would start on a broken base; do not fix it in this dispatch.
+5. **After all steps:** emit STAGE_DONE envelope with `completed[]` array of one entry per step (matching prompt order).
+6. **`base: unverified` in `CONTEXT`:** the previous dispatch did not finish on a green suite, so run `gate_commands.test_full` before step 1. Red → `BLOCKED: GATE_FAILURE_3X` with `blocker.step_id` = step 1 and a message saying the base was broken before this bundle. Do not repair a base you did not break.
 
 ## TDD discipline
 
 - Test first. Write the failing test before any production code. The test must fail for the RIGHT reason (your code doesn't exist yet / behaves wrong) — not because of an import error or missing fixture.
 - Minimal code. Make the failing test green with the smallest correct change.
 - Run gates incrementally. After each meaningful change run `gate_commands.lint`, then `gate_commands.type`, then `gate_commands.test_quick`. Don't wait to find out at commit time.
-- **Frontend repos (JS/TS with eslint / prettier / tsc or vue-tsc) — between steps, three rules.** (1) Format the files you changed (`npx prettier --write <files>`) before each commit: it costs under a second and keeps `format:check` in `test_full` green. (2) Lint the files you changed (`npx eslint <files>`); a whole-tree `gate_commands.lint` (`npm run lint`) runs once per bundle, inside `test_full`. (3) Run no type check beyond `gate_commands.type`: a whole-app `vue-tsc` / `tsc --noEmit` (`npm run type-check:src` and the like) that the plan did not name as the gate re-checks the whole app on every step, and a plan that names a narrower gate usually does so because the whole-app check is red by design mid-plan. Measured 2026-11-27, work-frontend package 034: prettier on three files 0.42 s.
+- **Frontend repos (JS/TS with eslint / prettier / tsc or vue-tsc) — between steps, three rules.** (1) Format the files you changed (`npx prettier --write <files>`) before each commit: it costs under a second and keeps `format:check` in `test_full` green. (2) Lint the files you changed (`npx eslint <files>`); a whole-tree `gate_commands.lint` (`npm run lint`) runs once per bundle, together with `test_full` before the last commit, unless `test_full` already includes it. (3) Run no type check beyond `gate_commands.type`: a whole-app `vue-tsc` / `tsc --noEmit` (`npm run type-check:src` and the like) that the plan did not name as the gate re-checks the whole app on every step, and a plan that names a narrower gate usually does so because the whole-app check is red by design mid-plan.
 - Refactor only on green. If a refactor breaks tests, undo, smaller step.
-- `gate_commands.test_full` runs once per bundle, before the commit of its last step, and must pass — no exceptions. An intermediate step commits on green lint, type and `test_quick`. The next dispatch starts from the bundle's HEAD, so that is the commit that has to be green; a regression an earlier step of the bundle caused is diagnosed here, by the agent that still holds that step, and its fix lands in this last commit with a body line `repairs: <step_id>`, which spec-verify reads. The price: inside a bundle `git bisect` resolves to the bundle, not the step. Review-fix and a bundle of one step run it before their only commit.
+- `gate_commands.test_full` runs once per bundle, before the commit of its last step, and must pass; the only narrowing is the named subset of §Edge cases «Test_full takes too long». An intermediate step commits on green lint, type and `test_quick`. The next dispatch starts from the bundle's HEAD, so that is the commit that has to be green; a regression an earlier step of the bundle caused is diagnosed here, by the agent that still holds that step, and its fix lands in this last commit with a body line `repairs: <step_id>`, which spec-verify reads. The price: inside a bundle `git bisect` resolves to the bundle, not the step. Review-fix and a bundle of one step run it before their only commit.
 
 ## Scope discipline
 
@@ -196,6 +172,7 @@ Use for the review-fix prompt (`FINDINGS BLOCK`) only; a bundle of one step retu
   "status": "STAGE_DONE",
   "sha": "abc1234",
   "step_id": "review",
+  "test_full_scope": "full",
   "tests_added": ["tests/services/foo/test_reader.py::test_cache_hit"],
   "files_changed": ["app/services/foo/reader.py", "tests/services/foo/test_reader.py"]
 }
@@ -209,6 +186,7 @@ Use for the review-fix prompt (`FINDINGS BLOCK`) only; a bundle of one step retu
   "status": "BLOCKED",
   "category": "GATE_FAILURE_3X" | "SPEC_CONFLICT" | "EXTERNAL_DEPENDENCY" | "SCOPE_VIOLATION",
   "message": "<one-line>",
+  "test_full_scope": "full",
   "details": {...}
 }
 ```
@@ -221,7 +199,7 @@ Plus `NEEDS_DECISION` (`question`/`options`) and `NEEDS_MANUAL_VERIFICATION` (`r
 - `files_changed`: list of changed file paths, repo-relative. Exclude orchestrator-owned files.
 - `tests_added`: list of new/modified test cases in the stack's native addressing — PyTest/unittest node IDs (`tests/x.py::TestY::test_z`), PHPUnit (`tests/Unit/YTest.php::test_z`), vitest/jest (`src/x.test.ts > describe > it`). May be empty for non-test steps.
 - `details` (in blockers): free-form; should give the human enough to act. For `SCOPE_VIOLATION` include the path attempted and the matched/unmatched glob. For `SPEC_CONFLICT` describe the conflict. If the failing step left uncommitted work, include `stash_ref` per the worktree policy.
-- `test_full_scope` (bundle mode, every envelope): `"full"`, or one line naming the subset you ran. Omitted, it reads as a subset, and the run pays one more full suite.
+- `test_full_scope` (every envelope of either mode): `"full"`, or one line naming the subset you ran. Omitted, it reads as a subset, and the run pays one more full suite.
 - `details.observations` (at the envelope's root, in every envelope of either mode, including PARTIAL and BLOCKED — never inside `blocker.details`): three labelled lines about **the plan**, never about your effort. Do not report how long anything took: you have no clock between turns, so any duration you state is reconstructed from the size of what you built — and the transcript already carries the real timings per tool call.
   - `plan-wrong:` — where the step's body did not match the tree it landed in: a file that was not there, a signature an earlier step already changed, a requirement another step had silently resolved, a scope glob that could not hold. One line per finding.
   - `redone:` — what you built and then rebuilt, and what made the rework visible (a failing gate, a type error, a test that proved the wrong thing). **This is the only record of why a dispatch cost what it did**; nothing upstream can reconstruct it, and re-dispatch causes only become actionable once the same one shows up three plans running.
@@ -235,7 +213,7 @@ Plus `NEEDS_DECISION` (`question`/`options`) and `NEEDS_MANUAL_VERIFICATION` (`r
 - **Empty diff after gates**: you ran tests and code is green but `git diff` is empty — you didn't change anything. This is a SPEC_CONFLICT (the step says implement X but X already exists), return BLOCKED.
 - **Tests pass without your code**: your "failing test" passes against the existing codebase before you write production code. The test is testing the wrong thing OR the feature exists. Investigate; if feature exists → SPEC_CONFLICT.
 - **The lease is just `**/*`**: review-fix, or a plan with no narrower source root (a step without `allowed_paths`, or one naming a repo-root file). Treat as "be conservative" — only edit files directly related to the step. Don't refactor sibling modules just because you can.
-- **Test_full takes too long**: budget < 5 minutes wall time. If test_full would take longer, you can run a tighter subset (e.g. the package directory + integration tests touching it) and name it in `test_full_scope`; the orchestrator then runs the full suite once before the final review. Don't skip it entirely.
+- **Test_full takes too long**: budget < 5 minutes wall time. If test_full would take longer, you can run a tighter subset (e.g. the package directory + integration tests touching it) and name it in `test_full_scope`; the orchestrator then runs the full suite once — before the final review for a bundle, after the fix loop for review-fix. Don't skip it entirely.
 - **You hit a real bug in an unrelated module mid-implementation**: do NOT fix it. That's a separate step. Note it in your envelope's `details.observations` under `plan-wrong:` so the orchestrator surfaces it to the human, but stay in scope.
 
 ## Sanity self-check before envelope
@@ -251,15 +229,13 @@ Before writing the final envelope, verify:
 - [ ] `len(completed)` matches the prompt's step count (for STAGE_DONE) OR `len(completed) + 1 == failing step index in original order` (for PARTIAL).
 - [ ] `git status --porcelain` is empty (no uncommitted changes; all step commits landed; a failure envelope satisfies this via the stash policy).
 - [ ] STAGE_DONE: `gate_commands.test_full` exited 0 before the bundle's last commit. PARTIAL: it ran on HEAD after the stash, and `blocker.details.head_test_full` carries the result.
-- [ ] All outer tasks are `completed` (not `in_progress`) — skip if the task tools were unavailable.
 - [ ] No edits outside the bundle's `UNION ALLOWED PATHS`.
 
 **Single-step mode:**
 - [ ] `git log -1 --format='%h %s'` shows your commit with `[plan: <step_id>]` suffix.
 - [ ] The prompt carried `spec trailer:` → `git log -1 --format='%(trailers:key=Spec,valueonly)'` prints that value.
 - [ ] `git status --porcelain` is empty.
-- [ ] `gate_commands.test_full` exited 0.
-- [ ] All tasks are `completed` — skip if the task tools were unavailable.
+- [ ] `gate_commands.test_full`, or the subset `test_full_scope` names, exited 0.
 - [ ] No edits outside `ALLOWED PATHS`.
 
 If any check fails in bundle mode — emit PARTIAL with `completed[]` truncated to what actually passed checks, plus a blocker for the first failed step. Do NOT pretend a step succeeded when it didn't. In single-step mode — return BLOCKED with the specific category.

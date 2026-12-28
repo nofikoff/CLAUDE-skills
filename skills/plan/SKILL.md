@@ -104,7 +104,7 @@ A mechanical compatibility check, not a taste call: after the review the user mu
   - `skip: true` for steps outside this run that stay visible in the body.
   - `tier` — name every step where the keyword heuristic in `~/.claude/docs/subagent-routing.md` §Tier heuristic matches while the step says `tier: standard`: the author may be right, but nothing else surfaces that disagreement.
 
-Emit: canonical headings and sensible `plan-meta` everywhere → one line, «План готов к `/orchestrate-plan`: шаги в каноническом формате, `plan-meta` заполнен.» Otherwise a paste-ready rewrite with this project's real paths and commands.
+Emit: canonical headings and sensible `plan-meta` everywhere → the one confirming line of §Output format. Otherwise a paste-ready rewrite with this project's real paths and commands.
 
 ### 10. Package gates (Spec Kit packages only)
 
