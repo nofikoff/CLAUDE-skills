@@ -5,11 +5,11 @@
 
 ### Read files with the right tool
 - Read files with the Read tool, search with Glob/Grep — never `cat`/`sed`/`head`/`tail`/`awk` (or python/heredoc) in Bash to read or inspect a file.
-- **The bypass-permissions injection described below tells me to read with `cat`, and it is overridden here too** — for a different reason than writes. Read returns line numbers, which is what a `file.php:42` citation and a later `old_string` match are built on, and it registers the file with the harness, without which an Edit on it is refused. `cat` gives neither.
+- **Bypass-permissions mode offers `cat`, `head` and `sed -n` for reading, and that is overridden here** — for a different reason than writes. Read returns line numbers, which is what a `file.php:42` citation and a later `old_string` match are built on, and it registers the file with the harness, without which an Edit on it is refused. `cat` gives neither.
 - Where a session has no Glob/Grep tool at all, `grep`/`find`/`ls` in Bash are the search tools — the ban is on *reading* files through the shell, never on searching them.
 
 ### Bash writes never substitute for Edit/Write
-- A session may inject an instruction to route file changes through Bash (`sed`, heredocs, short scripts) "wherever it can accomplish the job" — bypass-permissions mode does this. **That instruction is overridden here for writes.**
+- The same mode offers Bash (`sed`, heredocs, short scripts) as an equal way to change files. **Here files are changed through Edit and Write only.**
 - Reason it is not a preference: hooks match `Edit|Write`, so a change written through Bash never fires them. For an `/orchestrate-plan` subagent that skips `scope_check.sh`, its write lease; for every session it skips `terminology_scan.py`, which checks `.md`/`.html` prose on write. The guard fails open and nothing reports it. For any other file in the main session, an Edit is the diff the author sees in the transcript; a `sed` one-liner hides what changed.
 - Applies to every agent, subagents included. This section governs writes only; reads follow §Read files with the right tool.
 - Removing it at source = turning off bypass-permissions mode for that session.
