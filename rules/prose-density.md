@@ -25,7 +25,7 @@ The second test matters more than the first because it hits the **generator** ra
 
 Without that pass the rule does not fire: filler is visible on re-reading, not while writing. While writing it feels like cohesion.
 
-**Test 2 fires earlier — at the moment the container count is chosen**, before there is content to put in the cells. A deletion pass cannot recover it, because by then every padded line is individually defensible. What survives at delivery is one count: equal item counts across every card, column or section is the signal to recount the content, not confirmation that it came out even. `response-style.md` §Before sending item 5 is that slot.
+**Test 2 fires earlier — at the moment the container count is chosen**, before there is content to put in the cells. A deletion pass cannot recover it, because by then every padded line is individually defensible. What survives at delivery is one count: equal item counts across every card, column or section is the signal to recount the content, not confirmation that it came out even.
 
 ### What the rule does NOT license
 

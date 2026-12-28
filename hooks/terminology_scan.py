@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Terminology scan of Russian prose — rules/response-style.md §Terminology, §Before sending 1–2.
+"""Terminology scan of Russian prose — rules/response-style.md §Terminology, §Before sending.
 
 Registered as `python3 -I ~/.claude/hooks/terminology_scan.py` on three events; never blocks:
   Stop              scan last_assistant_message; hits → pending/<session_id>.json; every

@@ -547,17 +547,18 @@ It never blocks the finale: any failure prints one line and exits 0.
 
 The last output of the run, shaped by `~/.claude/rules/response-style.md` §Closing a finished piece of implementation; nothing is printed after it. Fill it before printing:
 
-- **checkpoints** — from the package's `spec.md` user stories and their acceptance scenarios (Spec Kit), else from the `Done when` lines of the steps this run closed; how many and which ones, §Closing says;
-- **run command** — from the repo's `CLAUDE.md`, `README.md`, `Makefile` or `docker-compose*.yml`, in that order; none states one → write that it is not documented;
+- **checkpoints** — 2–5 scenarios from the package's `spec.md` user stories and their acceptance scenarios (Spec Kit), else from the `Done when` lines of the steps this run closed: the ones tests do not cover. Walk each one yourself before printing, a UI in Playwright, on the stack the repo documents. A defect found there joins the tails. Only a scenario that hit a wall (§Closing lists them) goes to the author;
+- **run command** — from the repo's `CLAUDE.md`, `README.md`, `Makefile` or `docker-compose*.yml`, in that order; none states one → the scenarios that need it are printed as not checked, for that reason;
 - **tails** — the count of `state.leftover_findings` plus anything gates or this session flagged as drift.
 
 ```
+Проверил сам:
+  - <scenario> → <what was seen | не проверено: причина>
+
 Что сделать тебе:
-  1. Проверь руками:
-     - <scenario> → <expected result>
-  2. Подними локально: <run command | «команда запуска в репозитории не описана»>
-  3. <tails non-empty:> Хвосты: скажи «закрой хвосты» — починю №1–№<N><, и <M> расхождений в документах>
-  4. MR, когда проверки пройдут: /pr-describe. Push и MR — твоё решение, я их не делал.
+  <n>. <per scenario behind a wall:> Проверь руками: <scenario> → <expected result>; <where it is seen>; запуск: <run command>. Не смог сам: <the wall>
+  <n>. <tails non-empty:> Хвосты: скажи «закрой хвосты» — починю №1–№<N><, и <M> расхождений в документах>
+  <n>. MR: скажи «делай MR» — отправлю ветку и открою MR с текстом /pr-describe. Без этого push и MR не делаю.
      <HEAD subject not fix/feat:> Последний commit ветки — `<HEAD subject>`: pipeline MR подписан им, а release решает заголовок MR.
 
 Документы:
