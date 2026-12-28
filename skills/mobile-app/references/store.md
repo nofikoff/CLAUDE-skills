@@ -1,6 +1,6 @@
 # Store requirements
 
-Требования Google Play и App Store к сборке, аккаунту, подпискам и удалению аккаунта. Каждая строка несёт `checked` — дату чтения первоисточника — и `recheck_after` по [contract.md §Freshness](contract.md#freshness): правила и сроки магазинов — `checked` + 6 месяцев, а срок из самого требования, если он раньше, становится `recheck_after`. Режим `store` выдаёт строку с истёкшим `recheck_after` только после перепроверки ([modes/store.md](modes/store.md)). Источники — [sources.md](sources.md).
+Требования Google Play и App Store к сборке, аккаунту, подпискам и удалению аккаунта. Каждая строка несёт `checked` — дату чтения первоисточника — и `recheck_after` по [contract.md §Freshness](contract.md#freshness). Режим `store` выдаёт строку с истёкшим `recheck_after` только после перепроверки ([modes/store.md](modes/store.md)). Источники — [sources.md](sources.md).
 
 ## Google Play
 
@@ -54,7 +54,7 @@
 Порядок — порядок проверки перед первой отправкой. Каждый шаг называет строки таблицы выше и пункты [checklist.md](checklist.md).
 
 1. Аккаунт: тип аккаунта разработчика и, для личного, closed test — `GP-CLOSED-TEST`; developer verification — `GP-DEV-VERIFY`; профиль Google Payments для подписок — `GP-RTDN`.
-2. Сборка: target API — `GP-TARGET-API`; AAB с проверкой 16 KB — `GP-16KB`.
+2. Сборка: target API — `GP-TARGET-API`; AAB с проверкой 16 KB — `GP-16KB`; при target 37 — `GP-LOCAL-NETWORK`.
 3. Поведение Android 16: `GP-EDGE-TO-EDGE`, `GP-PREDICTIVE-BACK`, `GP-LARGE-SCREEN`; пункты layout.6, layout.7, navigation.13.
 4. Уведомления и будильники: `GP-EXACT-ALARM`; пункты permissions.2, permissions.4, permissions.6.
 5. Billing: `GP-PBL`, `GP-ACK`, `GP-RTDN`, `GP-ACCOUNT-ID`; подписки и base plans созданы, RTDN включены и тестовое сообщение дошло, есть license testers.
