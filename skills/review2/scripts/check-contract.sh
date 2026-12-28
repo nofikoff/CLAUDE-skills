@@ -208,6 +208,10 @@ done
 have "$RUN" 'tooling не запускался' 'coverage-line literal'
 have "$RUN" 'Раунд один, сходимость не доказана.' 'coverage: one round, convergence not proven'
 have "$RUN" 'Состояние на коммите `' 'header SHA line'
+# A finder writes this field from the prompt and render reads it; a rename on one side hides the gap in silence.
+have "$FULL"   '"uncovered": ['               'full: the finder envelope names what it left out'
+have "$RUN"    'env.get("uncovered")'         'review_run.py reads what a finder left out'
+have "$REPORT" '`uncovered`'                  'report.md names the uncovered field'
 have "$COMMON" 'Рабочее дерево чистое' 'auto-fallback announcement'
 
 echo
@@ -240,6 +244,10 @@ have "$RUN"  'закрыто решением автора'       'review_run.py
 have "$ORCH" 'закрыто решением автора'       'orchestrate-plan: R2 names where a closed hypothesis goes'
 have "$REPORT" '## What stays out of «Сводная таблица»' 'out-of-table rule (canonical home, cited as a §)'
 have "$HYP"    '### Limits'                             'hypothesis ceilings (canonical home, cited as a §)'
+have "$REPORT" 'Criticality levels (all modes'          'criticality levels (canonical home; checker and skeptic Grep it)'
+have "$HYP"    'Grep `^Criticality levels`'             'checker grades by the levels of report.md'
+have "$VERIFY" 'Grep `^Criticality levels`'             'skeptic grades by the levels of report.md'
+have "$REVIEWFIX" 'adr-067-review-fix-edits-documents-when-bringing-mr-to-merge.md' 'review-fix: the one case it edits documents in'
 
 echo
 echo "== adversarial verify pass (canonical in verify.md, run by all modes) =="
@@ -278,6 +286,7 @@ have "$COMMON" 'review_run.py shard'        'module groups cut by the script'
 have "$REPORT" 'review_run.py render'       'render and the receipt (report.md)'
 have "$REPORT" '`decisions.json`'           'decisions.json shape (canonical in report.md)'
 have "$FULL"   'review_run.py shard'        'full cuts groups with shard'
+have "$FULL"   'review_run.py envelope --report' 'full copies agent envelopes by script'
 have "$QUICK"  'reader-1.json'              'quick saves the reader envelope'
 lacks "$REPORT" '| # | File | Issue |'      'table markup lives in the renderer only'
 
@@ -285,6 +294,9 @@ echo
 echo "== what quick keeps out of the dispatching session (docs/subagent-routing.md §Measurements) =="
 have "$COMMON" '**Who builds it, and why that differs by mode.**' 'pre-flight names its owner per mode'
 have "$QUICK"  'build it yourself before the pass'                'quick hands the digest to the reader'
+have "$COMMON" '9. **Classes of findings switched off**'          'common.md: the digest carries what the author switched off'
+have "$QUICK"  'Classes of findings the author switched off: {common.md §Project contract item 9' 'quick passes it to the reader, which never loads the rules'
+have "$HYP"    '`common.md` §Project contract item 9'             'hypotheses.md: extraction skips a switched-off class'
 have "$QUICK"  '"digest": "the ≤40-line project contract'         'the envelope carries the digest back'
 have "$QUICK"  '**Assembled, not re-checked.**'                   'quick does not re-verify the envelope'
 lacks "$QUICK" 'Then run the pre-flight.'                         'quick no longer runs the pre-flight itself'
@@ -335,7 +347,7 @@ for a in reviewer verifier; do
 done
 have "${AGENTS}/implementer.md" 'model: opus'   'implementer: frontmatter model stays opus'
 have "${AGENTS}/implementer.md" 'effort: xhigh' 'implementer: effort'
-have "${AGENTS}/implementer.md" 'tools: Read, Write, Edit, Bash, Glob, Grep, TaskCreate, TaskUpdate' 'implementer: may move task status (TaskUpdate)'
+have "${AGENTS}/implementer.md" 'tools: Read, Write, Edit, Bash, Glob, Grep' 'implementer: tools'
 for f in "$ORCH" "$QUICK" "$COMMON" "$FULL" "$PLANFIX" "$PLAN"; do
   have "$f" 'docs/subagent-routing.md' "${f#"$ROOT"/} cites the routing file"
 done
@@ -442,6 +454,10 @@ have "$ORCH"                    'repairs: <step_id>'          'orchestrate-plan:
 have "${AGENTS}/implementer.md" 'repairs: <step_id>'          'implementer: names the step it repairs'
 have "$ORCH"                    'test_full_scope'             'orchestrate-plan: reads the scope of the suite'
 have "${AGENTS}/implementer.md" 'test_full_scope'             'implementer: reports the scope of the suite'
+have "${AGENTS}/implementer.md" '`test_full_scope` (every envelope of either mode)' 'implementer: review-fix reports the scope too'
+have "$ORCH"                    '`test_full_scope`, before any escalation' 'orchestrate-plan: R3 reads the scope of a review-fix'
+have "$ORCH"                    '### F0. Full suite after a scoped review-fix' 'orchestrate-plan: a scoped review-fix gets a full suite before DONE'
+have "$ORCH"                    '"claims": [{"n": 1'          'orchestrate-plan: verify answers on observations have a field'
 have "$ORCH"                    'head_test_full'              'orchestrate-plan: prints a red HEAD'
 have "$ORCH"                    'state.analyze_pending'       'orchestrate-plan: a refused analyze record survives into the resume'
 have "${AGENTS}/implementer.md" 'head_test_full'              'implementer: runs the suite on HEAD after PARTIAL'

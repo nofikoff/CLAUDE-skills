@@ -98,11 +98,18 @@ Every envelope that reports a defect uses these fields — the reader's `candida
 refuses the run without them. A `semantics` row is fixed only together with a regression test that
 walks the path in `recheck` — a test of the edited declaration proves nothing about what runs.
 
-Criticality levels (all modes):
-- **Critical** — bugs, data loss, security vulnerabilities; violation of a contract documented in CLAUDE.md / ADR
-- **High** — race conditions, incorrect logic, performance degradation; clear layer leak, API smell, domain mismatch
-- **Medium** — best practices violations, code smells
+Criticality levels (all modes; the one definition — every other file of the pair points here):
+- **Critical** — only a bug, data loss, a security vulnerability or a broken contract. A contract is what
+  other code or people rely on: an API, a schema, an agreed invariant or requirement of a spec or an ADR
+- **High** — race conditions, incorrect logic, performance degradation; clear layer leak, API smell, domain
+  mismatch; a missing test that leaves a risky path (auth, payments, data loss) uncovered
+- **Medium** — best practices violations, code smells; a missing test on any other path, or Low when little
+  depends on that path
 - **Low** — style, readability, minor improvements
+
+A conflict with a style, comment, language or process rule of CLAUDE.md is graded by its effect, usually
+Low or Medium: standing in the rule file does not make it a contract. A missing test is never Critical by
+itself.
 
 ## `decisions.json`
 
@@ -152,7 +159,8 @@ The one file of the run the session writes by hand, once, after the last agent r
   - `not_a_problem` — the skeptic refuted it (mandatory then), or a decision below covers it;
   - `below_threshold` — deep / final confidence under the mode's bar, after `render` caps an
     UNVERIFIABLE at 60;
-  - `eliminated_by_author` — an author's answer removed it;
+  - `eliminated_by_author` — an author's answer removed it; a question left without an answer never does,
+    so together with the `unconfirmed-by-author` flag `render` refuses it;
   - `hypothetical_future` — final's self-check dropped it;
   - `debate` — final only: an F3 or F4 finding folded into a DEBATE entry.
 
@@ -187,12 +195,18 @@ The one file of the run the session writes by hand, once, after the last agent r
   `{"item": "7a|7b", "what", "home", "sentence", "grep"}` — at most 3, and on a well-commented or
   CRUD diff empty is the expected outcome; `drift[]` entries (7c)
   `{"doc": "path:line", "says", "must_say", "form": "противоречие | половина правила | устарело молча", "cause"}`.
-  Both propose document edits, which are the author's separate act.
+  Both propose document edits. No fix loop applies them: `/review-fix` leaves them to the author unless
+  asked to bring the MR to merge
+  ([ADR-056](../../../docs/adr/adr-056-review-fix-never-edits-the-oracle.md),
+  [ADR-067](../../../docs/adr/adr-067-review-fix-edits-documents-when-bringing-mr-to-merge.md)).
 - **Edge cases** — 3–5 inputs or states the tests must cover. None for a diff with no executable
   code (docs-only, prose config) — do not invent them to fill the section.
 - **Coverage line** — the tier, the number of changed source files, what was deprioritised or left
   uncovered, in the reader's words where the reader reported a category it could not cover.
   «Ничего не отложено» is a valid and expected value; `render` appends the tooling note.
+  A deep / final finder names what it left out in its envelope's `uncovered` — a list of strings, empty
+  for a fully covered group — and `render` prints it under «Не покрыто» by role and group; the line does
+  not repeat it, and does not claim full coverage beside it.
 
 ## What stays out of «Сводная таблица»
 
@@ -201,8 +215,8 @@ The one file of the run the session writes by hand, once, after the last agent r
 Two exceptions, both rendered, never typed: a hypothesis whose BROKEN survived the skeptic
 (`[fix-broken]` on a fix), or a fix with a runtime path that no test citation confirmed
 (`[fix-unconfirmed]`; a security fix without one counts as such until the author's recorded decision
-closes it, ADR-057), is a row — `hypotheses.md` §Verdict transitions; and a Critical conflict with a
-fixed rule (`checklists.md` §Constitution authority) is a finding like any other Critical. The
+closes it, ADR-057), is a row — `hypotheses.md` §Verdict transitions; and code that conflicts with a
+fixed rule (`checklists.md` §Constitution authority) is a finding like any other, at its own severity. The
 reason is the consumer: `orchestrate-plan` counts every table row and drives an `implementer` fix
 loop until Critical/High reach zero. That loop commits code, so it cannot write a missing ADR, edit
 a drifted spec, close a finding the review itself withdrew, or pick a side of an author's fork —

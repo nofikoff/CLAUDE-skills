@@ -125,6 +125,9 @@ Hypotheses — extract them before the pass, per
 Contract seam: the same run.json → `contract`, when `active`: sibling clone, ref sha, both
 surfaces — per hypotheses.md §Extraction rules.
 
+Classes of findings the author switched off: {common.md §Project contract item 9 — each class with its
+scope and exceptions, or "none"}. Copy them into the digest: you do not load the rules they come from.
+
 Author's hint for «Что реализовано»: {free text, or "none"}
 
 Read first: ~/.claude/skills/review2/references/common.md §What counts as a finding,
@@ -170,8 +173,9 @@ naming the candidate. Asking is the dispatching session's phase, not yours — d
 read its contract.
 
 Write every text field in Russian; identifiers, paths and technical terms stay in
-latin script. They land in the report verbatim. Before writing them, Read
-~/.claude/rules/response-style.md §Register, §Terminology and §Syntax.
+latin script. They land in the report verbatim. Before writing them, Grep `^### ` in
+~/.claude/rules/response-style.md for the line numbers and Read only its §Register,
+§Terminology and §Syntax, with `offset` and `limit`.
 
 Final message — this envelope and nothing after it:
 ```json
@@ -249,7 +253,7 @@ it and the reader before Step 4. Then, still without opening a file:
 1. Copy the array into `.review2-run/envelopes/code-review-1.json` verbatim as
    `items`, ids `CR1…CRn` in returned order (`report.md` §Run directory). **Take it from
    the agent's last message, never from the notification**, which can carry only part of
-   it (work-backend, 2026-12-22: 6 items of 11, nothing said so): a script parses the
+   it without saying so: a script parses the
    last assistant message with a ```` ```json ```` block in the notification's
    `output-file` and prints the ids, never the transcript. A result the Skill call
    returned inline has no such file and is taken as returned.

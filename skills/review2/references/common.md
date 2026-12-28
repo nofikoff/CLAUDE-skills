@@ -14,8 +14,8 @@ these files) restates it in one line.
 The report is human-read, so its Russian prose follows
 `~/.claude/rules/response-style.md` §Register, §Terminology and §Syntax.
 `reviewer` runs with `omitClaudeMd: true` and never sees that file on its own:
-every prompt line that restates the language rule also tells the agent to Read
-those sections before writing.
+every prompt line that restates the language rule also tells the agent to Grep
+the headings and Read those three sections, not the whole file, before writing.
 
 When each shared file is read is set by the dispatching skill's Step 1.
 
@@ -44,7 +44,7 @@ like `since`'s ref — `since: ссылка <ref> не найдена`'s twin is
 the run stops. It implies the `branch` scope unless another scope token is present. When the named
 base and the detected one give the same diff, `init --base` still gets the named one and one line says
 they coincide: a report headed with the detected base after `vs main` reads as the wrong review even
-when its diff is right (work-backend, 2026-11-23).
+when its diff is right.
 
 | Argument | Scope | Git command |
 |----------|-------|-------------|
@@ -91,7 +91,7 @@ Gather **only** the diff matching the resolved scope — do not run unnecessary 
   **Untracked files are part of this scope.** `git diff` cannot see them, and a new file is the change most worth reviewing; Read each untracked source file and review it as a whole-new-file addition. A partially staged file appears in both diffs — treat the two hunks as one change, never as two findings.
   **Auto-fallback:** if both diffs are empty AND there are no untracked source files (truly clean working tree), do NOT stop — switch to branch scope and run `git diff $BASE...HEAD` and `git log --oneline $BASE...HEAD`. Announce the switch in one line, verbatim: `Рабочее дерево чистое — review ветки vs $BASE.` From this point treat the run exactly as `branch` (keeping the `deep` / `final` modifier if one was present).
 - If scope is `staged`: run only `git diff --cached`
-- If scope is `branch`: run `git diff $BASE...HEAD` and `git log --oneline $BASE...HEAD`. The coverage line names the commit count; above 30, or with `git rev-list --first-parent --merges $BASE..HEAD` non-empty, one line before the review starts says so and names the narrower range — `since <sha>` after the latest such merge, or after the first commit of the work being reviewed when the author named it. The run does not stop: as with `since`, the range is the author's call. A long-lived branch carries other packages' commits, and a review of all of them buries the work at hand (work-backend, 2026-09-28: «review2 branch не надо! там сотник комитов»).
+- If scope is `branch`: run `git diff $BASE...HEAD` and `git log --oneline $BASE...HEAD`. The coverage line names the commit count; above 30, or with `git rev-list --first-parent --merges $BASE..HEAD` non-empty, one line before the review starts says so and names the narrower range — `since <sha>` after the latest such merge, or after the first commit of the work being reviewed when the author named it. The run does not stop: as with `since`, the range is the author's call. A long-lived branch carries other packages' commits, and a review of all of them buries the work at hand.
 - If scope is `since <ref>`: run `git diff <ref>...HEAD` and `git log --oneline <ref>..HEAD`. Two checks come first; each that fires is announced in one line before the review starts and repeated in the coverage line:
   - `git merge-base --is-ancestor <ref> HEAD` fails → the three-dot diff starts at the merge-base, not at `<ref>`. Name the merge-base sha.
   - `git rev-list --first-parent --merges <ref>..HEAD` is non-empty → each such merge brings in commits that are not this branch's own work (usually the base merged into the branch), and their changes enter the diff. Name the latest such merge: `since <that sha>` is the range of the branch's own work after it.
@@ -259,8 +259,8 @@ session builds it: 12–14 agents receive the same digest, and reading the sourc
 once instead of per agent is the whole saving. In **quick there is exactly one
 recipient**, so the digest is built by the reading agent itself, as the first
 thing it does, and the dispatching session runs no pre-flight at all — it only
-names the sources in the prompt (cost: `~/.claude/docs/subagent-routing.md`
-§Measurements). The reading agent returns the digest in its envelope, because the
+names the sources in the prompt and passes item 9, which the reader has no way to
+see (cost: `~/.claude/docs/subagent-routing.md` §Measurements). The reading agent returns the digest in its envelope, because the
 checkers and skeptics dispatched later need the same rules and nothing else in the
 session holds them.
 
@@ -311,6 +311,16 @@ Discover; do not assume. Nothing below names a framework:
    copies from there; the reading agent of quick Greps `^## Code Comments` for the
    line and Reads from it with `offset` and `limit` up to the next `## ` heading —
    never the whole file.
+9. **Classes of findings switched off** — a standing decision of the author in
+   `~/.claude/rules/` that takes a whole class of findings out of review for this
+   repo — privacy requirements, where such a decision covers them. One line per
+   class, with the decision's own scope and exceptions, worded for the agent that reads it: «not
+   reported as a finding, a hypothesis or a knowledge entry; still reported: …».
+   No such decision for this repo → no line. An exception is reviewed as usual,
+   and a class nobody switched off is never added here on your own judgment.
+   Only the dispatching session has those rules in context: in deep and final it
+   writes the lines into the digest, in quick it fills them into the reading
+   prompt and the reading agent copies them.
 
 Keep the digest to what a finding could actually cite. A pre-flight that grows
 past 40 lines is being written for its own sake and is re-sent on every turn.

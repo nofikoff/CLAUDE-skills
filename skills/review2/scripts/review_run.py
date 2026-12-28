@@ -548,6 +548,16 @@ class Run:
             out += env.get(key, [])
         return out
 
+    def uncovered(self, role):
+        """(group number, what its agent says it left out) per envelope of the role that names anything."""
+        out = []
+        for stem, env in self.by_role(role):
+            items = env.get("uncovered") or []
+            items = [str(i) for i in (items if isinstance(items, list) else [items])]
+            if items:
+                out.append((stem.rsplit("-", 1)[1], items))
+        return out
+
 
 # ---------------------------------------------------------------- check
 
@@ -1125,6 +1135,8 @@ def resolve_findings(run, skeptic, errors):
         elif d not in DISPOSITIONS:
             errors.append(f"у кандидата {fid} неизвестная судьба {d!r}")
         f["disposition"] = d
+        if d == "eliminated_by_author" and f.get("unconfirmed_by_author"):
+            errors.append(f"{fid}: автор не ответил на вопрос, а судьба eliminated_by_author — это его ответ")
         if f["skeptic"] == "REFUTED" and d != "not_a_problem":
             errors.append(f"{fid} опровергнут скептиком, но судьба {d!r}, а не not_a_problem")
         # A skeptic's own finding already came out of the adversarial pass; a second skeptic on it is not asked for.
@@ -1391,11 +1403,15 @@ def coverage_lines(run, records, hyps, table, not_problem, sibling=()):
         for d in r.get("dispatches", []):
             if d.get("returned") is False:
                 uncovered.append(f"`{name}` шард {d.get('shard', '?')}: агент не ответил — {', '.join(d.get('files', [])) or 'файлы не записаны'}")
+        gaps = run.uncovered(name)
+        uncovered += [f"`{name}` шард {n}: прочитано не всё — {', '.join(items)}" for n, items in gaps]
         if name in ("checker", "skeptic"):
             continue
         ids = produced.get(name, [])
         if not ids:
-            empty.append(f"`{name}`")
+            # A role that skipped part of its files found nothing only in the rest: «Не покрыто» already names it.
+            if not gaps:
+                empty.append(f"`{name}`")
         elif set(ids) <= refuted_ids:
             refuted_all.append(f"`{name}` ({len(ids)})")
     L.append("- **Прозвонено и пусто:** " + (", ".join(empty) or "нет"))
@@ -1579,7 +1595,7 @@ def final_agent_text(path):
 
 def envelope_summary(env):
     counts = []
-    for key in ("hypotheses", "candidates", "findings", "verdicts", "questions", "items"):
+    for key in ("hypotheses", "candidates", "findings", "verdicts", "questions", "items", "uncovered"):
         if isinstance(env.get(key), list):
             counts.append(f"{key} {len(env[key])}")
     sev = [c.get("severity") for c in (env.get("candidates") or env.get("findings") or []) if isinstance(c, dict)]

@@ -46,7 +46,7 @@ Tool: `AskUserQuestion` (declared in both skills' `allowed-tools`; a run that ca
 
 ### If the user cancels AskUserQuestion
 
-If for any reason at least one of the asked questions has no answer (timeout, cancel) — proceed without the answer. Dependent Medium/Low findings take the fate `eliminated_by_author`; dependent Critical/High findings stay, flagged `unconfirmed-by-author`. In deep / final, additionally force their confidence below 70.
+If for any reason at least one of the asked questions has no answer (timeout, cancel) — proceed without the answer. Every dependent finding stays, whatever its severity, flagged `unconfirmed-by-author`: silence is not an answer, and `render` refuses that flag together with the fate `eliminated_by_author`. In deep / final, additionally force the confidence of dependent Critical/High findings below 70.
 
 ## Adversarial verify pass (all modes)
 
@@ -125,8 +125,9 @@ Verdict per target, with evidence (file:line you checked):
 - CONFIRMED: <the concrete path or input that triggers it>
 - UNVERIFIABLE: <what you could not establish and why>
 
-Judge the severity too; set `severity` (Critical | High | Medium | Low — no other word)
-only when you would grade it differently.
+Judge the severity too, by the levels in ~/.claude/skills/review2/references/report.md
+§Finding fields (Grep `^Criticality levels`); set `severity` (Critical | High | Medium | Low
+— no other word) only when you would grade it differently.
 Default to REFUTED if the evidence is ambiguous — a false Critical costs the
 author more trust than a missed Medium.
 
@@ -136,7 +137,8 @@ issue, fix, conditions, why_tests_miss, recheck (a command), semantics, security
 
 Write the verdict reasons and finding texts in Russian; identifiers, paths and
 technical terms stay in latin script. They land in the report verbatim. Before
-writing them, Read ~/.claude/rules/response-style.md §Register, §Terminology and §Syntax.
+writing them, Grep `^### ` in ~/.claude/rules/response-style.md for the line numbers and
+Read only its §Register, §Terminology and §Syntax, with `offset` and `limit`.
 
 Final message — this envelope and nothing after it:
 ```json
@@ -176,14 +178,11 @@ BROKEN hypothesis follows `hypotheses.md` §Verdict transitions; the table below
 | severity corrected | the skeptic's grade applies; the Sanity Check counts it — except that a security finding graded Critical/High by its author stays at least High ([ADR-009](../../../docs/adr/adr-009-security-row-floor-guards-the-human-stop.md)) |
 
 **Why REFUTED never deletes — in any mode.** The skeptic is told to default to
-REFUTED on ambiguous evidence. Deep used to drop refuted findings on the argument
-that its finders corroborate one another, so a real defect surfaces twice. The
-finders are one model on one diff, and their errors are correlated: on the branch
-behind [ADR-001](../../../docs/adr/adr-001-deep-review-hypotheses-over-category-finders.md)
-four of them read a middleware declaration and all judged the order correct, while
-the framework sorted it the other way. Corroboration that fails together buys no
-safety, so a refutation is shown with its evidence for the author to overrule in
-seconds, never erased.
+REFUTED on ambiguous evidence, and no other finder makes up for a wrong refutation:
+the finders are one model on one diff, and their errors are correlated
+([ADR-001](../../../docs/adr/adr-001-deep-review-hypotheses-over-category-finders.md)).
+So a refutation is shown with its evidence for the author to overrule in seconds,
+never erased.
 
 **A skeptic that improves a finding is the pass working, not failing.** Refuting
 the stated reason while naming a real defect beside it is a frequent and valuable

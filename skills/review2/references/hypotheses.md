@@ -13,7 +13,9 @@ wording is what sends the checker into the framework code that decides it.
 
 ## Extraction rules (reader in quick, extractor in deep)
 
-Sources, in this order:
+Sources, in this order. Sources 3 and 4 skip a class of findings the digest lists as switched off
+(`common.md` §Project contract item 9), a requirement of a spec, a checklist or an ADR included; what the
+digest names as an exception still counts.
 
 1. **Fix seeds** — `run.json` → `fix_seeds`, written by `init`: Critical/High rows of the previous
    report of this branch, and review-fix commits after it. One hypothesis each:
@@ -119,7 +121,8 @@ Run data: {run dir}/run.json (fix_seeds, adr_seeds, contract), {run dir}/prev-re
 
 Read ~/.claude/skills/review2/references/hypotheses.md §Extraction rules and apply them.
 Write statements in Russian; identifiers and paths stay in latin script.
-Before writing them, Read ~/.claude/rules/response-style.md §Register, §Terminology and §Syntax.
+Before writing them, Grep `^### ` in ~/.claude/rules/response-style.md for the line numbers and Read
+only its §Register, §Terminology and §Syntax, with `offset` and `limit`.
 
 Final message — this envelope and nothing after it:
 {"hypotheses": [...], "test_roots": [...], "claims_moved": ["previous-report claims turned into hypotheses"]}
@@ -158,7 +161,8 @@ read files with Read, whose line numbers are what that `:line` is taken from.
 
 Verdict per hypothesis:
 - BROKEN — the violation happens. Evidence: file:line of the code that makes it happen. Add a
-  `finding` with severity (Critical | High | Medium | Low — no other word), issue, fix, sites, conditions (what must happen for it to fire),
+  `finding` with severity (Critical | High | Medium | Low — no other word; the levels are defined in
+  ~/.claude/skills/review2/references/report.md §Finding fields, Grep `^Criticality levels`), issue, fix, sites, conditions (what must happen for it to fire),
   why_tests_miss (which test looks at the wrong thing, or none exists), recheck (a command that
   shows it), semantics: true when the claim depends on how the framework executes the code.
 - CLEAN — it cannot happen. Evidence: file:line of the code that prevents it. For a fix
@@ -188,7 +192,8 @@ neither is established. A `sibling` or `unknown` finding needs issue, fix, condi
 one sibling citation in `sites` or the evidence.
 
 Write evidence and finding texts in Russian; identifiers and paths stay in latin script.
-Before writing them, Read ~/.claude/rules/response-style.md §Register, §Terminology and §Syntax.
+Before writing them, Grep `^### ` in ~/.claude/rules/response-style.md for the line numbers and Read
+only its §Register, §Terminology and §Syntax, with `offset` and `limit`.
 
 Final message — this envelope and nothing after it:
 {"verdicts": [{"id": "H1", "verdict": "BROKEN|CLEAN|INCONCLUSIVE", "evidence": "...", "confidence": 80, "runtime": false, "decision_confirmed": true, "finding": {..., "fix_side": "here|sibling|unknown — contract: hypotheses only"}}]}

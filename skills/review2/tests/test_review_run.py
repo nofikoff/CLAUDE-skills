@@ -1407,6 +1407,17 @@ class HonestReportTest(Base):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("Счёт: 2 кандидатов = 1 table + 1 eliminated_by_author.", self.repo.report())
 
+    def test_unanswered_question_does_not_eliminate_a_finding(self):
+        flags = {"reader-1:C1": ["unconfirmed-by-author"]}
+        p = self.quick([cand("C1")], dispositions={"reader-1:C1": "eliminated_by_author"}, flags=flags)
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("reader-1:C1: автор не ответил", p.stderr)
+
+    def test_medium_with_an_unanswered_question_stays_in_the_table(self):
+        p = self.quick([cand("C1")], flags={"reader-1:C1": ["unconfirmed-by-author"]})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("issue C1 unconfirmed by author", table_of(self.repo.report()))
+
 
 def sanity_line(md, prefix):
     return next(l for l in md.splitlines() if l.startswith(prefix))
@@ -1600,6 +1611,35 @@ class RoutingTest(Base):
         cov = self.repo.report().split(f"## {rr.SEC_COVERAGE}")[1].split("##")[0]
         self.assertIn("`test-coverage` — в diff нет исполняемого кода (файлы: docs/a.md)", cov)
         self.assertIn("агент не ответил — app/B.php", cov)
+
+    def coverage_with(self, uncovered):
+        r = self.repo
+        r.init("deep")
+        r.envelope("extractor-1", {"hypotheses": [], "test_roots": ["tests"]})
+        r.envelope("bug-hunter-1", {"findings": [], "uncovered": []})
+        r.envelope("bug-hunter-2", {"findings": [], "uncovered": uncovered})
+        r.envelope("performance-1", {"findings": [], "uncovered": []})
+        r.decisions({"roles": deep_roles(**{"bug-hunter": {"role": "bug-hunter", "status": "dispatched", "dispatches": [
+            dispatch(), dispatch(shard=2, files=["app/B.php", "app/C.php"])]}}), "dispositions": {}, "coverage_line": "deep"})
+        p = r.run("render")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        cov = r.report().split(f"## {rr.SEC_COVERAGE}")[1].split("##")[0]
+        return {l.split(":**")[0][4:]: l for l in cov.splitlines() if l.startswith("- **")}
+
+    def test_incomplete_group_is_named_under_not_covered(self):
+        cov = self.coverage_with(["app/C.php — не дочитан", "регрессии по git blame"])
+        self.assertIn("`bug-hunter` шард 2: прочитано не всё — app/C.php — не дочитан, регрессии по git blame", cov["Не покрыто"])
+        self.assertNotIn("`bug-hunter` шард 1", cov["Не покрыто"])
+        self.assertNotIn("`bug-hunter`", cov["Прозвонено и пусто"])
+        self.assertIn("`performance`", cov["Прозвонено и пусто"])
+
+    def test_uncovered_as_a_bare_string_is_not_split_into_letters(self):
+        self.assertIn("прочитано не всё — app/C.php", self.coverage_with("app/C.php")["Не покрыто"])
+
+    def test_empty_uncovered_leaves_the_coverage_as_before(self):
+        cov = self.coverage_with([])
+        self.assertEqual(cov["Не покрыто"], "- **Не покрыто:** нет")
+        self.assertIn("`bug-hunter`", cov["Прозвонено и пусто"])
 
     def test_deep_threshold_and_confidence(self):
         f = dict(cand("B1", "Medium"), confidence=70)

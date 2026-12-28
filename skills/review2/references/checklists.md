@@ -236,14 +236,17 @@ documents the diff actually invalidated; report each one.
 ### Constitution authority
 
 A rule already fixed in CLAUDE.md / an ADR / `docs/specs/` is non-negotiable
-inside a review. Code that conflicts with it is **Critical**, and the fix is the
-code — never a dilution, reinterpretation, or silent edit of the rule. Changing
-the rule is a separate, explicit act. Corollary: editing an **Accepted** ADR in
-place instead of superseding it with a new one is Critical on its own.
+inside a review: the fix is the code — never a dilution, reinterpretation, or
+silent edit of the rule. Changing the rule is a separate, explicit act. That
+settles which side is fixed, not how severe the conflict is: the severity comes
+from the criticality levels of `report.md` §Finding fields, where a broken
+contract is Critical and a style, comment, language or process rule is graded by
+its effect. Corollary: an edit that changes what an **Accepted** ADR decides,
+instead of superseding it with a new one, breaks a contract.
 
 Criticality for item 7:
-- **Critical** — conflict with a fixed rule (above); an Accepted ADR
-  edited in place.
+- **Critical** — code that breaks a contract fixed in a document; an edit that
+  changes what an Accepted ADR decides.
 - **High** — a decision closing off an alternative, landing with no home;
   drift of the contradiction shape (the doc now states something the diff
   made false); a doc in the diff that contradicts another doc.

@@ -115,9 +115,11 @@ The waiting rules are canonical in `review2/references/verify.md`
   the code and stay one agent; in deep, 7c then leaves every Agent 2 group and goes
   to that one Agent 12, as under the floor rule — N groups would otherwise grep the
   same docs N times.
-- **Every report is saved as it arrives** — `.review2-run/envelopes/<role>-<n>.json`,
-  `<role>` the key of `roles.json` in the agent's heading below, `<n>` its group
-  number (`report.md` §Run directory).
+- **Every report is saved as it arrives**, copied by the script and never retyped:
+  `python3 ~/.claude/skills/review2/scripts/review_run.py envelope --report <the path init got> --name <role>-<n> --from <the output_file the Agent call returned>`
+  — `<role>` the key of `roles.json` in the agent's heading below, `<n>` its group
+  number. It writes `.review2-run/envelopes/<role>-<n>.json` (`report.md` §Run
+  directory); exit 2 means the answer does not parse, and it goes back to the agent.
 - **Aggregation starts at the last report, not the first.** Dedupe is a
   cross-agent operation: run it on a partial set and the corroboration signal
   («two agents independently found this») is decided by arrival order.
@@ -126,6 +128,8 @@ The waiting rules are canonical in `review2/references/verify.md`
   stands; when a finder goes missing, its whole category was never looked at.
   Record its dispatch with `returned: false`: `render` names the silent agent and
   its files under «Не покрыто», so the other reports never read as full coverage.
+  A finder that did return but names files or checks in `uncovered` lands there too,
+  from its envelope; nothing is recorded by hand.
 
 ## Deep Review (`deep`, or no mode token)
 
@@ -157,7 +161,7 @@ Every finder prompt is assembled as: this block + the project-contract digest
 The digest goes in as text — never hand an agent the raw rule file, the
 project-local checklist, or a shared `review2/references/` file to read for
 itself; N agents re-reading the same 40 KB is the whole cost of the fan-out. The
-one exception is the finding-field table, pasted below from `report.md` §Finding fields.
+one exception is `report.md` §Finding fields, whose table and criticality levels are pasted below.
 
 ````
 Before starting analysis:
@@ -170,7 +174,7 @@ Before starting analysis:
    the sites into that one finding. One finding, every site — a finding naming
    one of three gets one of three fixed.
 3. Return every issue with these fields:
-{the «Finding fields» table of report.md, verbatim}
+{the «Finding fields» table of report.md and the criticality levels below it, verbatim}
    conditions, why_tests_miss and recheck are mandatory at Critical/High — a
    finding without them is refused by the report. Mark semantics: true when the
    claim depends on how the framework executes the code; where the digest lists
@@ -186,13 +190,17 @@ not check against the full file gets confidence <= 40.
 
 LANGUAGE: write every text field in Russian; identifiers, paths and technical
 terms stay in latin script. They land in the report verbatim. Before writing
-them, Read ~/.claude/rules/response-style.md §Register, §Terminology and §Syntax.
+them, Grep `^### ` in ~/.claude/rules/response-style.md for the line numbers and Read
+only its §Register, §Terminology and §Syntax, with `offset` and `limit`.
 
-Final message — this envelope and nothing after it (empty arrays are valid):
+Final message — this envelope and nothing after it (empty arrays are valid).
+`uncovered` lists, one string each, every file of your scope you did not read and
+every check of your specialization you did not run, with the reason:
 ```json
 {"findings": [{"id": "B1", "severity": "High", "confidence": 80, "file": "...", "line": 1, "sites": [], "issue": "...", "fix": "...", "conditions": "...", "why_tests_miss": "...", "recheck": "...", "semantics": false, "security": false}],
  "knowledge": [{"item": "7a|7b", "what": "...", "home": "...", "sentence": "...", "grep": "..."}],
- "drift": [{"doc": "path:line", "says": "...", "must_say": "...", "form": "...", "cause": "..."}]}
+ "drift": [{"doc": "path:line", "says": "...", "must_say": "...", "form": "...", "cause": "..."}],
+ "uncovered": ["app/Big.php — ..."]}
 ```
 ````
 
@@ -236,11 +244,9 @@ Adapt focus to the stack the digest names:
 - Missing constructor validation, invariants enforced only by documentation
 - Inconsistent mutation guards
 
-Rate each contract: completeness (1-10), safety (1-10), clarity (1-10).
-
 ### Agent 5: Test Coverage Analyzer (`test-coverage`)
 Focus: untested error paths, missing edge case coverage, tests coupled to implementation (not behavior), missing negative test cases, critical business logic without tests.
-Rate each gap: criticality (1-10), what regression it would catch.
+For each gap, name in `issue` the regression it would let through.
 
 ### Agent 6: Security (`security`)
 Focus: injection vectors (SQL, command, XSS), hardcoded secrets, missing input validation and authorization checks, insecure crypto, timing attacks, mass assignment, path traversal, SSRF, unsafe deserialization, sensitive data in logs/responses.
@@ -273,10 +279,8 @@ In `fix`, describe **what the real test should assert**, not "delete the
 test". Deletion is a last resort; usually the test needs to be rewritten
 to a meaningful assertion.
 
-Criticality:
-- **Critical** — regression-killer is untested (auth, payments,
-  data-loss path)
-- **High** — error / edge path uncovered
+Criticality: a missing test, an uncovered error or edge path included, is graded
+by the levels in the common instructions. What they do not name:
 - **Medium** — tautology / mock-it-all / assert-framework — taking a
   slot without value
 - **Low** — snapshot padding, forgotten `it.skip` / `xit` cleanup
@@ -306,7 +310,7 @@ Pass the agent item 7 of `checklists.md` without 7c, verbatim (Step 1) — the h
 
 Item 7c (drift) belongs to Agent 2, which already reads the docs for its layering work — two agents grepping the same documents is waste, and both reporting the same drift is a dedupe problem in aggregation. Two exceptions paste 7c here too: the floor rule (Agent 2 not dispatched) and Step 4's grouping (Agent 2 split into groups).
 
-Its entries go to the envelope's `knowledge` (and `drift` when it carries 7c), never to `findings` — except a Critical conflict with a fixed rule, which is a finding.
+Its entries go to the envelope's `knowledge` (and `drift` when it carries 7c), never to `findings` — except code that conflicts with a fixed rule (`checklists.md` §Constitution authority), which is a finding.
 
 ### Aggregation
 
