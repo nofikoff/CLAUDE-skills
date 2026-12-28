@@ -4,11 +4,12 @@
 Selection and merge rules: ../references/contract.md §Profile; formats: §Knowledge files and §Script output there, pinned by
 ../tests/test_kickoff.py. The model writes the printed plan with Write, so the Edit/Write hooks see it.
 
-Usage: kickoff_plan.py --profile FILE [--plan FILE] [--refs DIR] [--today YYYY-MM-DD]
-Exit codes: 0 plan printed, profile problems on stderr · 2 usage error.
+Usage: kickoff_plan.py --profile FILE [--plan FILE] [--off DATE IDS REASON]... [--refs DIR] [--today YYYY-MM-DD]
+Exit codes: 0 plan printed, profile and plan problems on stderr · 2 usage error.
 """
 import argparse
 import datetime
+import re
 import sys
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
@@ -22,6 +23,12 @@ STAGES = ("foundation", "launch", "growth")
 CHECKLIST_REF = "~/.claude/skills/product-baseline/references/checklist.md"
 FACT_PREFIXES = ("law:", "vendors:", "benchmarks:")
 NEIGHBOURS = (("mobile", "/mobile-app"), ("landing", "/landing audit <page>"))
+NOTE_SEP = "; "
+GONE_NOTE = re.compile(r"не применимо по профилю \d{4}-\d{2}-\d{2}")
+# Whole parts of a note that this script writes; a merge replaces them, and every other part is the author's.
+OWN_NOTE = re.compile(r"условие не выяснено: [a-z-]+(?:, [a-z-]+)*"
+                      r"|факт устарел: [a-z]+\.md:[^\s,]+, checked \d{4}-\d{2}-\d{2}"
+                      r"|" + GONE_NOTE.pattern)
 
 
 class Item(NamedTuple):
@@ -102,6 +109,21 @@ def profile_problems(flags: List[str], profile: Profile) -> List[str]:
     return out
 
 
+def plan_problems(path: Path) -> List[str]:
+    """Rows load_plan cannot read: the merge would print them anew, without their status and note."""
+    return [f"план: {path.name}:{n} — не та длина строки, её статус и примечание не прочитаны"
+            for table in md.tables(md.read(path)) if table.header[:1] == ["id"] and "status" in table.header
+            for n, row in table.rows if len(row) != len(table.header)]
+
+
+def join_notes(*notes: str) -> str:
+    return NOTE_SEP.join(n for n in notes if n)
+
+
+def author_note(note: str) -> str:
+    return NOTE_SEP.join(p for p in note.split(NOTE_SEP) if not OWN_NOTE.fullmatch(p))
+
+
 def auto_notes(item: Item, answers: Dict[str, Optional[bool]], stale: Dict[str, freshness.Fact]) -> List[str]:
     notes = []
     parsed = md.parse_applies(item.applies) or []
@@ -116,7 +138,8 @@ def auto_notes(item: Item, answers: Dict[str, Optional[bool]], stale: Dict[str, 
 
 
 def build(items: List[Item], profile: Profile, existing: List[Row], stale: Dict[str, freshness.Fact],
-          today: datetime.date) -> List[Row]:
+          today: datetime.date, off: Dict[str, str]) -> List[Row]:
+    """`off`: item id → reason of the author's standing decision that switches the item off."""
     stamp = (profile.date or today).isoformat()
     by_id = {r.id: r for r in existing}
     out: List[Row] = []
@@ -128,23 +151,28 @@ def build(items: List[Item], profile: Profile, existing: List[Row], stale: Dict[
             continue  # grammar error: test_checklist reports it
         value = md.evaluate(parsed, profile.answers)
         old = by_id.pop(item.id, None)
-        notes = auto_notes(item, profile.answers, stale)
-        check = item.check
+        auto = NOTE_SEP.join(auto_notes(item, profile.answers, stale))
+        decision = off.get(item.id)
         if old is None:
             if value is False:
                 continue
-            out.append(Row(item.id, check, item.owner, "planned", "; ".join(notes), item.stage, 0))
+            status, note = ("n/a", decision) if decision else ("planned", auto)
+            out.append(Row(item.id, item.check, item.owner, status, note, item.stage, 0))
             continue
-        if value is False:
-            gone = f"не применимо по профилю {stamp}"
-            if old.status == "planned":
-                out.append(old._replace(check=check, status="n/a", note=gone, stage=item.stage))
-            else:
-                note = old.note if gone in old.note else "; ".join(n for n in (old.note, gone) if n)
-                out.append(old._replace(check=check, note=note, stage=item.stage))
-            continue
-        note = "; ".join(notes) if old.status == "planned" else old.note
-        out.append(old._replace(check=check, note=note, stage=item.stage))
+        status, kept = old.status, author_note(old.note)
+        # The first date stays, so a repeated kickoff does not touch a row that was already out.
+        said = next((p for p in old.note.split(NOTE_SEP) if GONE_NOTE.fullmatch(p)), None)
+        gone = f"не применимо по профилю {stamp}"
+        if status == "n/a":
+            note = join_notes(old.note, gone) if value is False and not said else old.note
+        elif value is False:
+            note = join_notes(kept, gone if status == "planned" else said or gone)
+            status = "n/a" if status == "planned" else status
+        elif status == "planned" and decision:
+            status, note = "n/a", kept if decision in kept else join_notes(kept, decision)
+        else:
+            note = join_notes(auto, kept)
+        out.append(old._replace(check=item.check, status=status, note=note, stage=item.stage))
     # Rows whose id left the checklist or was retired stay where they were; status reports them.
     out += [r for r in existing if r.id in by_id]
     return out
@@ -170,7 +198,7 @@ def render(rows: List[Row], profile: Profile, today: datetime.date) -> List[str]
 
 def summary(rows: List[Row], profile: Profile) -> List[str]:
     counts = ", ".join(f"{s} {sum(1 for r in rows if r.stage == s)}" for s in STAGES)
-    unresolved = sum(1 for r in rows if "условие не выяснено" in r.note)
+    unresolved = sum(1 for r in rows if r.status != "n/a" and "условие не выяснено" in r.note)
     out = ["---", f"Пунктов: {len(rows)} ({counts}); условие не выяснено: {unresolved}"]
     named = [f"{cmd} ({flag}=yes)" for flag, cmd in NEIGHBOURS if profile.answers.get(flag) is True]
     if named:
@@ -185,10 +213,30 @@ def iso_date(text: str) -> datetime.date:
     return date
 
 
+def decisions(values: List[List[str]], items: List[Item]) -> Dict[str, str]:
+    """--off values → item id: note. ValueError on a bad value: a mistyped id would leave its item open unnoticed."""
+    active = {i.id for i in items if i.stage in STAGES}
+    out: Dict[str, str] = {}
+    for date, ids, reason in values:
+        if md.parse_date(date) is None:
+            raise ValueError(f"не дата YYYY-MM-DD: {date}")
+        if not reason.strip():
+            raise ValueError("нет причины решения")
+        wanted = [i.strip() for i in ids.split(",") if i.strip()]
+        unknown = [i for i in wanted if i not in active]
+        if unknown or not wanted:
+            raise ValueError("нет среди действующих пунктов checklist: " + (", ".join(unknown) or "пустой список"))
+        out.update({i: f"решение автора {date}: {' '.join(reason.split())}" for i in wanted})
+    return out
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Plan of one product from its profile; prints, never writes.")
     ap.add_argument("--profile", type=Path, required=True)
     ap.add_argument("--plan", type=Path, help="existing plan to merge with")
+    ap.add_argument("--off", nargs=3, action="append", default=[], metavar=("DATE", "IDS", "REASON"),
+                    help="items a standing decision of the author switches off: its date, item ids through a comma, "
+                         "its reason; repeatable")
     ap.add_argument("--refs", type=Path, default=REFS)
     ap.add_argument("--today", type=iso_date)
     args = ap.parse_args(argv)
@@ -200,11 +248,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         ap.error(f"нет checklist.md в {args.refs}")
     today = args.today or datetime.date.today()
     flags, items = load_checklist(args.refs)
+    try:
+        off = decisions(args.off, items)
+    except ValueError as e:
+        ap.error(f"--off: {e}")
     profile = load_profile(args.profile)
-    for problem in profile_problems(flags, profile):
+    for problem in profile_problems(flags, profile) + (plan_problems(args.plan) if args.plan else []):
         print(problem, file=sys.stderr)
     existing = load_plan(args.plan) if args.plan else []
-    rows = build(items, profile, existing, freshness.stale_index(args.refs, today), today)
+    rows = build(items, profile, existing, freshness.stale_index(args.refs, today), today, off)
     print("\n".join(render(rows, profile, today) + [""] + summary(rows, profile)))
     return 0
 
