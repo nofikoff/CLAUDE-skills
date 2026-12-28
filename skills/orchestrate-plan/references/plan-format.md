@@ -51,31 +51,14 @@ Lines inside a `plan-meta` block or a fenced code block are never rewritten by a
 
 ## Weight classes
 
-Classified from the step body, Heavy's conditions checked first, then Medium's, else Light. A skipped step weighs 0.
-
-| Class | Weight | Heuristic |
-|---|---|---|
-| Heavy | 120K | body > 120 lines, or names > 3 files, or says "refactor" / "migration" / "audit" / "investigate" / "sweep" |
-| Medium | 70K | body 30–120 lines, or has code blocks, or names ≤ 3 files |
-| Light | 30K | body ≤ 30 lines, no code blocks, no "implement" / "refactor" |
+Heavy, Medium or Light, by three things in the step body outside `plan-meta`: its length, how many files it names, and words such as "migration" or "audit". The sizes, thresholds and word list live only in `weigh` of `~/.claude/skills/orchestrate-plan/scripts/run_state.py`; its `pack` command prints every step's weight, and nobody weighs a step by hand. A path counts as a file and never as a word; a skipped step weighs nothing.
 
 ## Packing targets
 
-Both executors pack with one greedy loop and different targets, because the steps run in different windows:
+`run_state.py pack` fills each session up to the target in document order and starts the next one when a step no longer fits. Both executors call it, with different targets, because the steps run in different windows:
 
 - **Session target — `/plan next`: 320K.** The steps run in the main session.
 - **Bundle target — `/orchestrate-plan` B5: ≈60 % of the implementer subagent's window** — 600K on a 1M model, 120K on 200K. It is a fraction, not a constant: a number copied forward after the window grew is how bundles end up a third of the size they could be. Every dispatch re-reads the plan, the contracts and the shared sources (~180K), and a smaller bundle pays that again.
-
-```python
-sessions, cur = [], []
-for step in non_skipped_steps:                      # document order
-    if cur and sum(s.weight for s in cur) + step.weight > TARGET:
-        sessions.append(cur)
-        cur = []
-    cur.append(step)
-if cur:
-    sessions.append(cur)
-```
 
 No single step outweighs either target, so every session holds at least one step and none is oversized by construction.
 
@@ -93,9 +76,9 @@ At the end of the plan, before `## Progress Log`:
 ```
 
 - Line: `- [<x or space>] S<N> (~<sum>K) Steps <ids> — <status>`. The first `[ ]` line is the current session; `**current**` is a cue for humans and no logic reads it. Status: `done <YYYY-MM-DD>`, `**current**`, or empty. `/orchestrate-plan` writes the bundle's wall-clock span instead of the bare date — `done 2026-05-09 14:05–15:40 (1h35m)`, local time, the end dated only when it falls on another day (`scripts/span.py`); `/plan commit` keeps the date, having no start time. No reader parses the status, so both forms are valid.
-- `<ids>` — generators write a comma list of step ids as the headings write them. Readers also accept an inclusive range `A-B` (hand-written maps), meaning every non-skipped step from A to B in document order.
+- `<ids>` — `pack` writes a comma list of step ids. Readers also accept an inclusive range `A-B` (hand-written maps), meaning every non-skipped step from A to B in document order.
 - Skipped steps are in no session and add nothing to `<sum>`.
-- `<!-- packed-for: <session|bundle> <TARGET>K -->` — written by whichever generator packed the map, so one executor never silently runs a map packed for the other's window. No marker → both executors take the map as-is, whether it was written by hand or generated before the marker existed; to have such a map repacked, add the marker naming the window it was packed for, or delete the map.
+- `<!-- packed-for: <session|bundle> <TARGET>K -->` — written by `pack` for the executor that asked, so one executor never silently runs a map packed for the other's window. No marker → both executors take the map as-is, whether it was written by hand or generated before the marker existed; to have such a map repacked, add the marker naming the window it was packed for, or delete the map.
 
 ## Gate-command discovery
 

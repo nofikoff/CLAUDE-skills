@@ -315,7 +315,7 @@ Discover; do not assume. Nothing below names a framework:
    `~/.claude/rules/` that takes a whole class of findings out of review for this
    repo — privacy requirements, where such a decision covers them. One line per
    class, with the decision's own scope and exceptions, worded for the agent that reads it: «not
-   reported as a finding, a hypothesis or a knowledge entry; still reported: …».
+   reported as a finding, a hypothesis, a knowledge entry or a pre-existing defect; still reported: …».
    No such decision for this repo → no line. An exception is reviewed as usual,
    and a class nobody switched off is never added here on your own judgment.
    Only the dispatching session has those rules in context: in deep and final it
@@ -338,9 +338,17 @@ that did not carry it before, an argument threaded through six signatures. A
 pre-existing problem qualifies only when the diff made it materially worse, and
 then the finding names the added lines that did it. Rank candidates by changed
 lines (`git diff --numstat <scope> | sort -rn`), not by file size: a 2000-line
-module with a 3-line edit belongs at the bottom of that list. A pre-existing
-problem that genuinely deserves attention is a `docs/techdebt/` note, not a
-review finding.
+module with a 3-line edit belongs at the bottom of that list.
+
+A pre-existing defect is still not lost when it is serious. Critical or High by
+the levels of `report.md` §Finding fields, and met on the way to something else →
+one entry in the envelope's `pre_existing`:
+`{"site": "path:line", "issue": "what is wrong", "why": "why it is serious"}`, at
+most three per agent. Nobody goes looking for one, and a class the digest lists as
+switched off stays out. The reader, the finders and the checkers have the field.
+`render` prints the entries in «Старые ошибки вне diff», outside the table, the
+counts and every fix loop; whether one becomes a `docs/techdebt/` entry is the
+author's decision.
 
 **One finding covers every site.** Before writing down a Critical/High
 candidate, grep the rest of the scope for the same shape — the sibling function,

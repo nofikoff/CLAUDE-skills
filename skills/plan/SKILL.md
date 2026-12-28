@@ -256,16 +256,19 @@ Never end a `next` turn with a reminder to type commit. Skip the auto-close only
 
 Non-interactive: no `AskUserQuestion`. A user who disagrees with the split edits the map and re-runs `next` (Case B).
 
-1. Parse steps and `plan-meta` per plan-format.md. Skipped steps go into no session. 0 steps → stop with «Не удалось найти шаги в плане. Ожидается канонический заголовок шага, например `### Step N.M: …` (полный список — `~/.claude/skills/orchestrate-plan/references/plan-format.md`). Поправь заголовки и вызови `/plan next` снова.» — no map written.
-2. Weigh each non-skipped step (§Weight classes) and pack with the greedy loop at the **session target** (§Packing targets).
-3. Append `## Session Map` to the end of the plan via `Edit`, with `<!-- packed-for: session 320K -->` under the heading, the first line marked `**current**`.
-4. Optionally print one line: `Session Map записан: <N> сессий по ~<avg>K, S1 покрывает Steps <ids>. Стартую S1.`
-5. Announce the S1 step list and start Step 1. Nothing else is written to the plan.
+1. Pack the plan at the **session target** (plan-format.md §Packing targets); never count or weigh steps by hand:
+   ```
+   python3 ~/.claude/skills/orchestrate-plan/scripts/run_state.py pack --plan <PATH> --for session --target 320
+   ```
+   Exit 2 with «в плане нет ни одного шага» → stop with «Не удалось найти шаги в плане. Ожидается канонический заголовок шага, например `### Step N.M: …` (полный список — `~/.claude/skills/orchestrate-plan/references/plan-format.md`). Поправь заголовки и вызови `/plan next` снова.» — no map written.
+2. Append the printed `## Session Map` section to the end of the plan via `Edit`, exactly as printed.
+3. Optionally print one line: `Session Map записан: <N> сессий по ~<avg>K, S1 покрывает Steps <ids>. Стартую S1.`
+4. Announce the S1 step list and start Step 1. Nothing else is written to the plan.
 
 ## Case B: subsequent pass — `## Session Map` exists
 
 1. Read the plan; locate `## Session Map` and `## Progress Log`.
-   - Marker `packed-for: bundle …` → the map was packed for the orchestrator's window, too wide for one main session. Repack only the `[ ]` lines at the session target (plan-format.md §Packing targets), rewrite them under `<!-- packed-for: session 320K -->`, keep `[x]` lines as they are, and say so in one line. Steps listed in any `**Completed steps:**` of the Progress Log are left out of the repack — a `PARTIAL` orchestrator bundle keeps its line `[ ]` with committed steps on it. No marker → use as-is (plan-format.md §Session Map).
+   - Marker `packed-for: bundle …` → the map was packed for the orchestrator's window, too wide for one main session. Run Case A's `pack` command, replace the section with the one it prints, and say so in one line together with any `warning:`; exit 2 → stop and show its message. It keeps the `[x]` lines and leaves out the steps the Progress Log lists as completed — a `PARTIAL` orchestrator bundle keeps its line `[ ]` with committed steps on it. No marker → use as-is (plan-format.md §Session Map).
 2. The current session is the first `[ ]` line.
 3. All `[x]` → «все сессии плана закрыты. Если нужно добавить новые шаги, отредактируй план и Session Map вручную, затем вызови `next` снова.» Stop.
 4. **Drift detection.** Take the last hash of `**Commits:**` in the latest session entry and run `git log --oneline -F --invert-grep --grep='[plan: orchestrator]' --grep='[plan: session]' <hash>..HEAD` — bookkeeping commits of the plan file (the orchestrator's, and commit step 8's) follow the entry's last hash and are not drift. No Progress Log, or no parsable `**Commits:**` → warn and skip.

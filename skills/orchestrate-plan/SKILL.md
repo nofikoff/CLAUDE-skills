@@ -56,9 +56,8 @@ Runs before anything here writes the plan, so a stop leaves the tree clean. Stat
 
 ### B4. Parse plan steps
 
-Parse steps and their `plan-meta` per plan-format.md §Step headings and §`plan-meta`. For every non-skipped step:
+Which steps the plan has, their order, which are skipped and what each weighs is the `steps:` line of B5's `pack` command: run it here, never count or weigh by hand. Its exit 2 with «в плане нет ни одного шага» is the 0-steps outcome below. Then read each non-skipped step's `plan-meta` per plan-format.md §`plan-meta`:
 
-- `weight_class` / `weight_kbytes` per §Weight classes; a skipped step gets `skip` / 0.
 - `gate_commands` fields that are `null` are filled per §Gate-command discovery.
 - `tier`: the `plan-meta` value; otherwise `strong` when the step body matches the keyword heuristic in `~/.claude/docs/subagent-routing.md` §Tier heuristic — read that section once, here; it is the list's only home — recording as `tier_reason` the keyword its order selects; otherwise `standard`. Routing file unreadable → every step without `tier` is `strong`. A value other than `standard` / `strong` → `BLOCKED: PLAN_META_INVALID` naming the step and the value, before any dispatch.
 - No `allowed_paths` → its id goes into `bootstrap_warnings.scope_check_warning`.
@@ -124,26 +123,22 @@ On `Agent type 'verifier' not found` → `~/.claude/docs/subagent-routing.md` §
 
 ### B5. Bundle steps (Session Map)
 
-- `## Session Map` exists and its `packed-for` marker is absent (hand-written) or names the current bundle target → use it as-is; skip the rest of B5.
-- The marker names another target (a `/plan next` session map, or a map packed for a different window) → repack the steps of its `[ ]` lines at the bundle target, leave `[x]` lines untouched, continue the S-numbering after the last `[x]`, and rewrite the marker.
-- No map → pack every non-skipped step.
+```
+python3 ~/.claude/skills/orchestrate-plan/scripts/run_state.py pack --plan <plan_path> --for bundle --target <bundle target of plan-format.md §Packing targets>
+```
 
-Pack with the greedy loop of plan-format.md §Packing targets, `TARGET` = the bundle target, and take its answer. The overrides are exactly these two:
+- `map: as-is — …` → the plan's map stands: hand-written, or packed for this window. Nothing to write.
+- A `## Session Map` section → write it exactly as printed via `Edit`: in place of the old section, or at the end of the plan before any `## Progress Log`; the body above stays untouched. A map packed for another window comes back with its `[x]` lines intact and its open steps repacked.
+- Print the `bundling:` line and every `warning:`. Any exit 2 but B4's 0 steps → `BLOCKED: RUN_STATE_FAILED` with its stderr.
 
-1. a step whose own body says it runs alone (a destructive migration, a version bump);
-2. a dependency that must not share a commit boundary with its neighbour.
+The script cannot read two things in a step's body, and they are the only overrides — re-run it with the option:
 
-The loop packs in document order and cannot tell a plan whose numbering is not the dependency order. Write the new Session Map by hand when the numbering is not the dependency order — the plan's Dependencies section wins — and B5 takes it as-is.
+1. a step whose own body says it runs alone (a destructive migration, a version bump) → `--alone <ids>`;
+2. a dependency that must not share a commit boundary with its neighbour → `--split-before <id of the later step>`.
+
+It packs in document order. When the numbering is not the dependency order — the plan's Dependencies section wins — write the new map by hand from the weights of the `steps:` line; the next run takes it as-is.
 
 "More meaningful boundaries" — a phase edge, a green suite, a delivered story — is not an override: every extra bundle re-pays the per-dispatch reading overhead.
-
-Check before writing: `expected_bundles = ceil(Σ non-skipped weight_kbytes / TARGET)`. `len(bundles) > expected_bundles + 1` with no override above explaining it → the loop did not produce this map; discard and re-run it. Print:
-
-```
-bundling: Σ=<total>K, target=<TARGET>K, expected≈<expected_bundles>, actual=<len(bundles)>
-```
-
-Write the map per plan-format.md §Session Map with `<!-- packed-for: bundle <TARGET>K -->`, at the end of the plan via `Edit` and before any `## Progress Log`; the body above stays untouched.
 
 ### B8. State hydration
 
@@ -184,6 +179,7 @@ Fresh run: `mkdir -p <state_dir>`, then persist:
   "last_review_report": null,
   "last_review_sha": null,
   "leftover_findings": [],
+  "pre_existing": [],
   "analyze_pending": <null, or {"outcome": "<B4.7's analyze outcome>", "sha": null}>,
   "last_commit_sha": "<git rev-parse --short HEAD>",
   "status": "running",
@@ -193,7 +189,7 @@ Fresh run: `mkdir -p <state_dir>`, then persist:
 }
 ```
 
-`session_id` is required: `scope_check.sh` selects the active run by it and judges the file against `repo_root`, and without it the hook fails open. `CLAUDE_CODE_SESSION_ID` empty → print `scope-guard: session id пуст — запись вне lease этот прогон не блокирует`. A state file written before `security_stop_attempt` / `last_review_report` existed reads both as `null`.
+`session_id` is required: `scope_check.sh` selects the active run by it and judges the file against `repo_root`, and without it the hook fails open. `CLAUDE_CODE_SESSION_ID` empty → print `scope-guard: session id пуст — запись вне lease этот прогон не блокирует`. A state file written before `security_stop_attempt` / `last_review_report` existed reads both as `null`, one without `pre_existing` reads it as `[]`.
 
 ### B9. Bootstrap commit
 
@@ -237,7 +233,7 @@ Which steps are done, what is drift and what comes next is answered by this call
 | `reopen_line` | Each line of `reopen_lines` back to `- [ ] <session_id> (~<K>K) Steps <ids>`; untick the task checkboxes of its `reverted` steps by the rules of L5; commit `chore(orchestrator): reopen session <session_id> [plan: orchestrator]` |
 | `close_line` | Close the line of `bundle.session_id` (below) |
 | `dispatch` | Build the bundle (below), then L2 |
-| `extend_map` | Pack `missing_from_map` with the loop of plan-format.md §Packing targets, append the lines after the last one with the S-numbering continued, commit `chore(orchestrator): extend session map [plan: orchestrator]` |
+| `extend_map` | B5's `pack` command with `--only <missing_from_map>`; append the printed lines after the last one, commit `chore(orchestrator): extend session map [plan: orchestrator]` |
 | `phase3` | `state.verify_skipped` non-empty and `state.verify_retried` false → set it true, empty the list, persist, ask again. Otherwise Phase 3 |
 
 **Close a line.** Rewrite it to `- [x] <session_id> (~<K>K) Steps <ids> — done <span>` via Edit, where `<span>` is the output of `python3 ~/.claude/skills/orchestrate-plan/scripts/span.py <state.bundle_started_at>` (`2026-10-17 14:05–15:40 (1h35m)`, local time), then set `state.bundle_started_at = null` and move `**current**` to the next pending line. A null `bundle_started_at` (a state written before the field existed) or a non-zero exit of `span.py` → `done <YYYY-MM-DD>`, never a guessed start. The span is wall-clock from the bundle's first dispatch, so it includes re-dispatches and any pause on a `BLOCKED` escalation; agent time per dispatch is the dispatch record's `minutes`. Commit `chore(orchestrator): close session <session_id> [plan: orchestrator]`; `state.heartbeat = {"event": "bundle_done", ...}`, persist; print `bundle_done: <session_id> — <N> steps committed`.
@@ -245,7 +241,7 @@ Which steps are done, what is drift and what comes next is answered by this call
 **Build the bundle.**
 
 - `bundle.steps` = `bundle.steps` of the answer, each located in the plan body with its `step_text`, `allowed_paths` and `gate_commands`.
-- `bundle.total_kb` = Σ `weight_kbytes` of those steps (B4).
+- `bundle.total_kb` = `bundle.total_kb` of the answer.
 - `bundle.tier` = `strong` if any remaining step resolved to `strong` in B4, else `standard` — whether B5 generated the map or found it. A mixed bundle runs strong and is never split on tier: shared context is what a bundle is for. When the heuristic decided it, `bundle.tier_reason = "<step_id>: <keyword>"` from the first such step.
 
 ### L2. Sync state
@@ -471,6 +467,8 @@ Skill("review2", "<scope> prev <state.last_review_report>")   # every later atte
 2. Otherwise take the path from the receipt line starting with the literal `Отчёт:`; `state.last_review_report` = that path, `state.last_review_sha` = `git rev-parse HEAD` (an R2 on the «Resume after `SECURITY_FINDING`» path keeps the old value), persist; Read the file. Find the «Сводная таблица» section by NAME at any heading level (the file demotes `###` to `##`). Count its markdown-table rows, excluding the header row (the table's first row) and the separator (`|---|`):
    - `findings_total` — all such rows;
    - `findings_ch` — rows whose Criticality column reads `Critical` or `High`; an unreadable Criticality cell counts as C/H.
+
+   Append the entries of its «Старые ошибки вне diff» section, when it has one, to `state.pre_existing`, one per `file:line` not there yet, and persist. Unlike `leftover_findings` the list is never overwritten: the next review of the loop replaces the report and need not meet the same defect again. Nothing else is done with them — defects older than the diff enter neither count, no fix block and no stop below; F2 names them.
 3. Neither literal in the chat output of an R1 that just ran → `BLOCKED: REVIEW_RENDER_FAILED`, message = the chat line starting with `Сборка отчёта отклонена:` verbatim (none → the last 500 chars of the skill output). The report assembler refused to write, so there is nothing to count, and fixing blind would chase an empty table.
 4. No «Сводная таблица» but «Критические проблемы» has a bullet → `findings_total = findings_ch = 1`; only «Улучшения» has bullets → `findings_total = 1`, `findings_ch = 0`.
 5. `state.leftover_findings` = the Medium/Low rows of this report, overwritten on every R2 so that the loop's last report is what F2 prints, whichever condition ended the loop; empty when step 1 fired. `findings_total = 0` → Phase 4.
@@ -519,6 +517,7 @@ DONE: план завершён.
   шагов: <число ключей done в ответе L1>/<число non-skipped шагов> (+ пропущено по plan-meta skip: <K>)
   последний commit: <state.last_commit_sha>
 <the report at state.last_review_report has a «Для соседнего репо» section:>  для соседнего репо: <N> блоков<, из них [security]: K> — вне fix loop, правка у соседа; отчёт в «Документах»
+<state.pre_existing non-empty:>  старые ошибки вне diff: <N> — <file:line and a few words each, on this one line>; не исправлялись, скептик не проверял, заводить ли долг, решаешь ты
 <state.verify_skipped non-empty:>  без spec-verify (verifier умер): <step ids>
 <some envelope reported a subset:>  test_full: часть запусков шла на подмножестве, полный набор прошёл <перед review | после исправлений по review | перед review и после исправлений>
 
@@ -630,7 +629,7 @@ Numbering that is not the dependency order means a hand-written map (B5). The ru
 | `PLAN_META_INVALID` | B4 | Исправь `tier` на `standard` или `strong`, commit, запусти |
 | `BOOTSTRAP_COMMIT_FAILED` | B9 | Устрани причину отказа commit, запусти: B9 повторит его |
 | `BASE_MISSING` | B6/L1 | История переписана, начального commit больше нет: `rm -rf <state_dir>`, запусти. Выполненное возьмётся из Progress Log |
-| `RUN_STATE_FAILED` | B6/L1 | Причина в сообщении (нечитаемый план или state, отказ git): устрани её, запусти |
+| `RUN_STATE_FAILED` | B4/B5/B6/L1 | Причина в сообщении (нечитаемый план или state, отказ git): устрани её, запусти |
 | `DRIFT_DETECTED` | B6/L1 | Разбери commit из списка. Свой или слияние базовой ветки прими запуском с `accept-drift`, чужой отмени |
 | `AGENT_DIED` | L3/R3 | Subagent умер дважды подряд: проверь harness и лимиты, запусти. Уже сделанные шаги найдутся сами, правки умершего агента — в stash из сообщения |
 | `QUOTA` | L2/R3 | Все аккаунты ротации `cswap` исчерпаны: дождись `nearest_reset` из сообщения, запусти. Агент не отправлялся, прогон продолжится с этой отправки |
@@ -725,7 +724,7 @@ State is JSON at `<state_dir>/orchestrator.json`, read with `Read`, written with
 
 **`persist(state)`** = set `state.updated_at = now()`, then write the file. Every state change goes through it.
 
-`heartbeat` is overwritten on every transition and is not a history; anything the finale needs lives in its own field (`bootstrap_warnings`, `leftover_findings`). History is `git log` plus the Progress Log.
+`heartbeat` is overwritten on every transition and is not a history; anything the finale needs lives in its own field (`bootstrap_warnings`, `leftover_findings`, `pre_existing`). History is `git log` plus the Progress Log.
 
 **Commits and `last_commit_sha`.** After every orchestrator commit — B9, L1 records, L5 progress, a dispatch record committed alone, C2, a ledger row — set `state.last_commit_sha = $(git rev-parse --short HEAD)` and persist. The field only feeds the bundle prompt and the DONE summary; drift is `run_state.py`'s, which needs the `[plan: orchestrator]` marker on each of these commits and no sha of ours.
 

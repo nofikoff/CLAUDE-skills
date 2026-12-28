@@ -164,7 +164,7 @@ The one file of the run the session writes by hand, once, after the last agent r
     `unconfirmed-by-author` flag comes after the bar and changes only the number shown;
   - `eliminated_by_author` — an author's answer removed it; a question left without an answer never does,
     so together with the `unconfirmed-by-author` flag `render` refuses it;
-  - `hypothetical_future` — final's self-check dropped it;
+  - `hypothetical_future` — final's self-check dropped it, before any skeptic;
   - `debate` — final only: an F3 or F4 finding folded into a DEBATE entry.
 
   None (other than under the bar) or two → `render` refuses; a merged id takes no fate of its own. Hypotheses need none:
@@ -211,6 +211,10 @@ The one file of the run the session writes by hand, once, after the last agent r
   A deep / final finder names what it left out in its envelope's `uncovered` — a list of strings, empty
   for a fully covered group — and `render` prints it under «Не покрыто» by role and group; the line does
   not repeat it, and does not claim full coverage beside it.
+- **Pre-existing defects** — `pre_existing[]` entries `{"site": "path:line", "issue", "why"}` of the reader,
+  a finder or a checker, admitted by `common.md` §What counts as a finding. `render` merges them by file and
+  line and prints «Старые ошибки вне diff» right after «Покрытие», marked as unseen by a skeptic; the session
+  adds nothing to it.
 
 ## What stays out of «Сводная таблица»
 
@@ -226,6 +230,10 @@ loop until Critical/High reach zero. That loop commits code, so it cannot write 
 a drifted spec, close a finding the review itself withdrew, or pick a side of an author's fork —
 such a row loops until the attempt budget is spent. Other files point here instead of restating
 this.
+
+«Старые ошибки вне diff» never becomes a row: its defects are older than the diff, no skeptic checked
+them, and the author decides whether one is worth a debt entry. The `.json` record keeps them under
+`pre_existing`, apart from `findings`, so `prev` never seeds a fix hypothesis from them.
 
 «Для соседнего репо» never becomes a row either, for the same reason taken one step further: its
 blocks are seam BROKENs whose fix lies in the sibling repository (or whose side nobody could
@@ -246,8 +254,8 @@ python3 ~/.claude/skills/review2/scripts/review_run.py render --report <the path
 
 - **Exit 0** → print its stdout verbatim and stop. That is the receipt, the only chat output of a
   non-empty review: the `Отчёт:` line with the gitignore note, the coverage line, the severity
-  counts, and the escalation, `Второй finder:`, `Шов:` and `Чтение: inline` lines when they fired,
-  in that order. The escalation line says the second finder already ran when it did. `Шов:` names
+  counts, and the escalation, `Второй finder:`, `Шов:`, `Старые ошибки вне diff:` and `Чтение: inline`
+  lines when they fired, in that order. The escalation line says the second finder already ran when it did. `Шов:` names
   the sibling, the ref checked with its sha and date, how the ref was chosen, and the counts of seam
   hypotheses, `[contract]` rows and sibling blocks — or `Шов: не проверен — <причина>`; a repo
   without the declaration, or a diff outside its surface, prints none. The gitignore note is the

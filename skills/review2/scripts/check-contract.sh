@@ -212,6 +212,17 @@ have "$RUN" 'Состояние на коммите `' 'header SHA line'
 have "$FULL"   '"uncovered": ['               'full: the finder envelope names what it left out'
 have "$RUN"    'env.get("uncovered")'         'review_run.py reads what a finder left out'
 have "$REPORT" '`uncovered`'                  'report.md names the uncovered field'
+have "$RUN"    'SEC_PRE_EXISTING = "Старые ошибки вне diff"' 'pre-existing defects: section literal (renderer)'
+have "$RUN"    'env.get("pre_existing")'      'review_run.py reads the pre-existing defects'
+for f in "$QUICK" "$FULL" "$HYP"; do
+  have "$f" '"pre_existing": [{"site": "app/Old.php:42"' "${f#"$ROOT"/}: the envelope carries pre-existing defects"
+done
+have "$COMMON" '`pre_existing`'               'common.md: what the field admits (canonical home)'
+for f in "$COMMON" "$REPORT" "$REVIEWFIX" "$ORCH"; do
+  have "$f" 'Старые ошибки вне diff' "${f#"$ROOT"/}: pre-existing defects stay out of the fix loop"
+done
+have "$ORCH"   'state.pre_existing'           'orchestrate-plan: the finale names them'
+have "$FULL"   '4. **Self-check** (mandatory)' 'final: the self-check runs before the skeptics'
 have "$COMMON" 'Рабочее дерево чистое' 'auto-fallback announcement'
 
 echo
@@ -440,9 +451,16 @@ same_base_order "$BASE_ORDER" "$ORCH"                                  'orchestr
 have "$COMMON" 'check-contract.sh'                                     'common.md: names the check that keeps the copies in sync'
 
 echo "== plan/orchestrator formats (written by one skill, parsed by the other) =="
-for f in "$PLAN" "$ORCH" "$PLANFORMAT"; do
+for f in "$PLAN" "$PLANFORMAT" "${ROOT}/orchestrate-plan/scripts/run_state.py"; do
   have "$f" 'packed-for' "${f#"$ROOT"/}: Session Map packing marker"
 done
+for f in "$PLAN" "$ORCH" "$PLANFORMAT"; do
+  have  "$f" 'run_state.py pack' "${f#"$ROOT"/}: packing comes from the script"
+  lacks "$f" '120 lines'         "${f#"$ROOT"/}: no second copy of the weight thresholds"
+done
+have "$ORCH" '--for bundle --target'   'orchestrate-plan: packs for the bundle window'
+have "$ORCH" '--only <missing_from_map>' 'orchestrate-plan: extend_map packs through the script'
+have "$PLAN" '--for session --target'  'plan: packs for the session window'
 for f in "$PLAN" "$ORCH"; do
   have "$f" '**Completed steps:**' "${f#"$ROOT"/}: session-entry field"
 done

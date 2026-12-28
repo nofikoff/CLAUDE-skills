@@ -55,6 +55,7 @@ SEC_DRIFT = "Расхождение с документацией"
 SEC_NOT_A_PROBLEM = "Что здесь НЕ проблема"
 SEC_EDGE = "Edge Cases для тестов"
 SEC_COVERAGE = "Покрытие"
+SEC_PRE_EXISTING = "Старые ошибки вне diff"
 SEC_SANITY = "Sanity Check"
 SEC_CONTRACT_LINE = "Архитектурный контракт"
 SEC_DEBATE = "Спорные предложения (DEBATE)"
@@ -83,6 +84,8 @@ THRESHOLDS = {
 UNVERIFIABLE_CAP = 60
 # Lowers the number a Critical/High shows while its question has no answer; the bar is measured before it.
 UNCONFIRMED_CAP = 69
+# Serious defects older than the diff that one agent may name (common.md §What counts as a finding).
+PRE_EXISTING_CAP = 3
 # Cut findings named per file in «Покрытие»; the .json record next to the report keeps them all.
 CUT_SHOWN = 5
 HYPOTHESIS_CAP = {"quick": 6, "deep": 12}
@@ -475,6 +478,11 @@ def cmd_shard(a):
 
 # ---------------------------------------------------------------- data assembly
 
+def as_list(value):
+    """An agent that has one thing to say may send it bare instead of in a list."""
+    return value if isinstance(value, list) else [value] if value else []
+
+
 class Run:
     """Everything render and check read, loaded once from .review2-run/."""
 
@@ -555,12 +563,28 @@ class Run:
             out += env.get(key, [])
         return out
 
+    def pre_existing(self, paths):
+        """What reader, finders and checkers met outside the diff: one entry per file and line, the first agent's words."""
+        out, dropped = {}, 0
+        for stem, env in self.envelopes.items():
+            if self.role_of(stem) in ("extractor", "skeptic", CR_ROLE):
+                continue
+            entries = [e for e in as_list(env.get("pre_existing")) if e]
+            dropped += len(entries[PRE_EXISTING_CAP:])
+            for e in entries[:PRE_EXISTING_CAP]:
+                if not isinstance(e, dict):
+                    m = re.match(r"`?(\S+?\.\w+:\d[\d-]*)`?\s*[—:-]*\s*(.+)", str(e), flags=re.S)
+                    e = {"site": m.group(1), "issue": m.group(2)} if m else {"issue": e}
+                where = paths.site(str(e.get("site") or "").strip())
+                out.setdefault(re.sub(r"(:\d+)[\d-]*$", r"\1", where) or str(e.get("issue")),
+                               {"site": where, "issue": str(e.get("issue") or ""), "why": str(e.get("why") or ""), "agent": stem})
+        return list(out.values()), dropped
+
     def uncovered(self, role):
         """(group number, what its agent says it left out) per envelope of the role that names anything."""
         out = []
         for stem, env in self.by_role(role):
-            items = env.get("uncovered") or []
-            items = [str(i) for i in (items if isinstance(items, list) else [items])]
+            items = [str(i) for i in as_list(env.get("uncovered"))]
             if items:
                 out.append((stem.rsplit("-", 1)[1], items))
         return out
@@ -1286,7 +1310,19 @@ def sibling_lines(seam, sibling):
     return lines[:-1]
 
 
-def render_markdown(run, table, hyps, not_problem, errors_free_counts, records, sibling=(), cut=()):
+def pre_existing_lines(entries, dropped):
+    if not entries:
+        return []
+    lines = ["Встречены по пути, скептик их не проверял. Не находки этого review: в таблицу, счёт и цикл исправлений не входят.", ""]
+    for e in entries:
+        why = f" Почему серьёзно: {e['why'].rstrip('.')}." if e["why"] else ""
+        lines.append(f"- {'`' + e['site'] + '`' if e['site'] else 'место не названо'} — {opening(e['issue']).rstrip('.')}.{why}")
+    if dropped:
+        lines.append(f"- Ещё {dropped} сверх {PRE_EXISTING_CAP} на агента не показаны.")
+    return lines
+
+
+def render_markdown(run, table, hyps, not_problem, errors_free_counts, records, sibling=(), cut=(), old=((), 0)):
     mode, dec, runrec = run.mode, run.dec, run.run
     prim = run.primary()
     L = []
@@ -1389,6 +1425,7 @@ def render_markdown(run, table, hyps, not_problem, errors_free_counts, records, 
     section(SEC_SUMMARY, lines)
 
     section(SEC_COVERAGE, coverage_lines(run, records, hyps, table, not_problem, sibling, cut))
+    section(SEC_PRE_EXISTING, pre_existing_lines(*old))
 
     counts = errors_free_counts
     # A plain hypothesis the skeptic refuted is in neither the table nor «Что здесь НЕ проблема».
@@ -1612,13 +1649,17 @@ def cmd_render(a):
         fail(EXIT_CONTRACT, "счёт не сходится")
 
     sibling.sort(key=lambda r: (order.get(r["severity"], 9), str(r["id"])))
-    md = render_markdown(run, table, hyps, not_problem, counts, records, sibling, cut)
+    old = run.pre_existing(paths)
+    md = render_markdown(run, table, hyps, not_problem, counts, records, sibling, cut, old)
     report = Path(run.run["report_path"])
     report.write_text(md, encoding="utf-8")
     record = dict(run.run, hypotheses=hyps, findings=findings + hyp_rows, roles=list(records.values()), counts=counts)
     if "contract" in run.run:
         # Kept apart from `findings`: read_prev seeds the next round from those, and a sibling's fix is no seed here.
         record["sibling"] = sibling
+    if old[0]:
+        # Out of `findings` for the same reason: a defect this review does not own must not seed a fix hypothesis.
+        record["pre_existing"] = old[0]
     report.with_suffix(".json").write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
 
     sev = {s: sum(1 for r in table if r["severity"] == s) for s in SEVERITIES}
@@ -1633,6 +1674,8 @@ def cmd_render(a):
     seam = contract_line(run, hyps, table, sibling)
     if seam:
         lines.append(seam)
+    if old[0]:
+        lines.append(f"{SEC_PRE_EXISTING}: {len(old[0])} — скептик не проверял, заводить ли долг, решает автор")
     if run.dec.get("inline_reader"):
         lines.append(f"Чтение: inline (reader: {run.dec['inline_reader']})")
     print("\n".join(lines))
@@ -1684,7 +1727,7 @@ def final_agent_text(path):
 
 def envelope_summary(env):
     counts = []
-    for key in ("hypotheses", "candidates", "findings", "verdicts", "questions", "items", "uncovered"):
+    for key in ("hypotheses", "candidates", "findings", "verdicts", "questions", "items", "uncovered", "pre_existing"):
         if isinstance(env.get(key), list):
             counts.append(f"{key} {len(env[key])}")
     sev = [c.get("severity") for c in (env.get("candidates") or env.get("findings") or []) if isinstance(c, dict)]

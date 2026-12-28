@@ -1867,6 +1867,101 @@ class ConfidenceTableOldPythonTest(ConfidenceTableTest):
     python = OLD_PYTHON
 
 
+# ------------------------------------------------------------------ final's self-check
+
+class FinalSelfCheckTest(Base):
+    def test_finding_dropped_before_the_skeptics_needs_none_and_is_counted(self):
+        r = self.repo
+        r.init("final")
+        r.envelope("F3-1", {"findings": [dict(cand("A1", "High", **THREE), confidence=90), dict(cand("A2", "High", **THREE), confidence=90)]})
+        r.envelope("skeptic-1", {"verdicts": [{"target": "F3-1:A2", "verdict": "CONFIRMED", "evidence": "x"}]})
+        roles = [{"role": n, "status": "dispatched", "dispatches": [dispatch()]} for n in ("F1", "F2", "F3", "F4", "F5", "F6", "F7")]
+        r.decisions({"roles": roles + [SKEPTIC], "dispositions": {"F3-1:A1": "hypothetical_future", "F3-1:A2": "table"}})
+        p = r.run("render")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        md = r.report()
+        self.assertNotIn("issue A1", table_of(md))
+        self.assertIn("issue A2", table_of(md))
+        self.assertIn("Отброшено как hypothetical-future: 1 findings.", md)
+        self.assertIn("1 table + 1 hypothetical_future", md)
+
+
+# ------------------------------------------------------------------ defects older than the diff
+
+def old_bug(site="app/Old.php:42", issue="Пароль пишется в лог", why="утечка учётных данных"):
+    return {"site": site, "issue": issue, "why": why}
+
+
+class PreExistingTest(Base):
+    def block(self):
+        return self.repo.report().split(f"## {rr.SEC_PRE_EXISTING}\n")[1].split("\n## ")[0]
+
+    def test_block_stands_after_coverage_and_outside_every_count(self):
+        p = self.quick([cand("C1")], reader_kw={"pre_existing": [old_bug()]})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        md = self.repo.report()
+        heads = re.findall(r"^## (.+)$", md, flags=re.M)
+        self.assertEqual(heads[heads.index(rr.SEC_COVERAGE) + 1], rr.SEC_PRE_EXISTING)
+        self.assertIn("скептик их не проверял", self.block())
+        self.assertIn("- `app/Old.php:42` — Пароль пишется в лог. Почему серьёзно: утечка учётных данных.", self.block())
+        self.assertNotIn("Old.php", table_of(md))
+        self.assertIn("Счёт: 1 кандидатов = 1 table.", md)
+        self.assertIn("Critical 0 · High 0 · Medium 1 · Low 0", p.stdout)
+        self.assertIn(f"{rr.SEC_PRE_EXISTING}: 1 — ", p.stdout)
+
+    def test_no_entries_no_block(self):
+        for value in ({}, {"pre_existing": []}, {"pre_existing": None}):
+            with self.subTest(value=value):
+                p = self.quick([cand("C1")], reader_kw=value)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertNotIn(rr.SEC_PRE_EXISTING, self.repo.report() + p.stdout)
+                self.assertNotIn("pre_existing", json.loads((self.repo.path / REPORT).with_suffix(".json").read_text()))
+
+    def test_finders_and_checkers_are_merged_by_file_and_line(self):
+        r = self.repo
+        r.init("deep")
+        r.envelope("extractor-1", {"hypotheses": [hyp()], "test_roots": ["tests"]})
+        r.envelope("bug-hunter-1", {"findings": [], "pre_existing": [old_bug(), old_bug("app/Old.php:43", "Другая строка")]})
+        r.envelope("security-1", {"findings": [], "pre_existing": [old_bug("./app/Old.php:42-44", "Тот же дефект")]})
+        r.envelope("checker-1", {"verdicts": [{"id": "H1", "verdict": "CLEAN", "evidence": "app/A.php:3"}],
+                                 "pre_existing": [old_bug("vendor/x/Y.php:7", "Из пути исполнения")]})
+        r.decisions({"roles": deep_roles() + [CHECKER], "dispositions": {}})
+        p = r.run("render")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(len(re.findall("^- ", self.block(), flags=re.M)), 3)
+        self.assertNotIn("Тот же дефект", self.block())
+        self.assertIn("Из пути исполнения", self.block())
+
+    def test_three_per_agent_and_the_rest_is_counted(self):
+        p = self.quick([cand("C1")], reader_kw={"pre_existing": [old_bug(f"app/Old.php:{n}", f"дефект {n}") for n in range(1, 6)]})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Дефект 3", self.block())
+        self.assertNotIn("Дефект 4", self.block())
+        self.assertIn("Ещё 2 сверх 3 на агента не показаны.", self.block())
+
+    def test_entry_without_the_agreed_shape_is_not_lost(self):
+        for value, shown in (("app/Old.php:42 — ключ в коде", "- `app/Old.php:42` — Ключ в коде."),
+                             ([{"issue": "ключ в коде"}], "- место не названо — Ключ в коде.")):
+            with self.subTest(value=value):
+                p = self.quick([cand("C1")], reader_kw={"pre_existing": value})
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn(shown, self.block())
+
+    def test_next_run_takes_no_fix_seed_from_it(self):
+        self.assertEqual(self.quick([cand("C1")], reader_kw={"pre_existing": [old_bug()]}).returncode, 0)
+        record = json.loads((self.repo.path / REPORT).with_suffix(".json").read_text())
+        self.assertEqual([e["site"] for e in record["pre_existing"]], ["app/Old.php:42"])
+        self.repo.init()
+        run = json.loads((self.repo.run_dir / "run.json").read_text())
+        self.assertIsNotNone(run["prev"])
+        self.assertEqual(run["fix_seeds"], [])
+
+
+@unittest.skipUnless(old_python_available(), f"{OLD_PYTHON} ниже 3.13 не найден")
+class PreExistingOldPythonTest(PreExistingTest):
+    python = OLD_PYTHON
+
+
 # ------------------------------------------------------------------ ADR seeds by Affects
 
 ADR_TEXT = ("# ADR-{n}: {title}\n\n- **Affects:** {globs}\n\n## Context\n\nWhy.\n\n"

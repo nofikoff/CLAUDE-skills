@@ -99,7 +99,7 @@ The waiting rules are canonical in `review2/references/verify.md`
 | Wave | deep | final |
 |---|---|---|
 | 1 | the extractor + every finder group | F1–F7 |
-| 2 | the hypothesis checkers + skeptics on the finders' surviving Critical/High | skeptics on surviving Critical/High |
+| 2 | the hypothesis checkers + skeptics on the finders' surviving Critical/High | skeptics on the Critical/High that passed the self-check (Step F3) |
 | 3 | skeptics on BROKEN verdicts | — |
 
 - **One message per wave, every agent in it.** Spawning a wave across several
@@ -197,12 +197,16 @@ only its §Register, §Terminology and §Syntax, with `offset` and `limit`.
 
 Final message — this envelope and nothing after it (empty arrays are valid).
 `uncovered` lists, one string each, every file of your scope you did not read and
-every check of your specialization you did not run, with the reason:
+every check of your specialization you did not run, with the reason. `pre_existing` is
+optional and never a finding: a defect that was there before this diff and that the diff
+did not make worse, Critical or High by the levels above, which you met on the way. Do not
+look for one; at most 3; none of a class the digest lists as switched off:
 ```json
 {"findings": [{"id": "B1", "severity": "High", "confidence": 80, "file": "...", "line": 1, "sites": [], "issue": "...", "fix": "...", "conditions": "...", "why_tests_miss": "...", "recheck": "...", "semantics": false, "security": false}],
  "knowledge": [{"item": "7a|7b", "what": "...", "home": "...", "sentence": "...", "grep": "..."}],
  "drift": [{"doc": "path:line", "says": "...", "must_say": "...", "form": "...", "cause": "..."}],
- "uncovered": ["app/Big.php — ..."]}
+ "uncovered": ["app/Big.php — ..."],
+ "pre_existing": [{"site": "app/Old.php:42", "issue": "what is wrong", "why": "why it is serious"}]}
 ```
 ````
 
@@ -334,7 +338,8 @@ The protocol is canonical in `review2/references/verify.md` («Adversarial verif
 pass») and shared with quick — read it there.
 What deep and final contribute on top:
 
-- The pass runs on the Critical/High findings **that clear their confidence bar**, and
+- The pass runs on the Critical/High findings **that clear their confidence bar** (in
+  final, also the self-check of Step F3), and
   Critical has the lowest bar on purpose: it is only safe because everything above it
   is then attacked.
 - Cap 8 skeptic groups per wave (quick's is 4).
@@ -548,22 +553,26 @@ After all 7 F-agents complete:
    deep's: it argues about what is BETTER, not about where the BUG is, and a
    low-confidence opinion has no right to a table row.
 
-4. **Adversarial verify pass** on every surviving Critical/High — the canonical
-   protocol in `review2/references/verify.md`, with the deep/final settings
-   listed under «Adversarial verify pass» above. DEBATE entries and F7 findings
-   are exempt, for the two different reasons stated there.
+4. **Self-check** (mandatory) — below, on every Critical/High still standing, F7's
+   included. It runs before the skeptics, so that none is paid for a finding it drops.
 
-### Final mode self-check (mandatory, runs after aggregation)
+5. **Adversarial verify pass** on every Critical/High that passed the self-check —
+   the canonical protocol in `review2/references/verify.md`, with the deep/final
+   settings listed under «Adversarial verify pass» above. DEBATE entries and F7
+   findings are exempt, for the two different reasons stated there.
 
-Before writing `decisions.json`, run one self-check pass over every High/Critical
-finding and answer:
+### Final mode self-check (step 4)
+
+One pass over those findings, answering for each:
 
 > Is this finding grounded in something **already present** in the diff
 > (duplicated code, growing switch, already-conflicting types, already-leaked
 > import), or only in a hypothetical future?
 
-If hypothetical-future — fate `hypothetical_future`. `render` reports how many
-were dropped in the Sanity Check.
+If hypothetical-future — fate `hypothetical_future`, and no skeptic. `render` reports
+how many were dropped in the Sanity Check. A Critical/High that a skeptic reports in
+its own `findings` did not exist at step 4: put the same question to it before it gets
+a fate.
 
 ## Output
 

@@ -191,12 +191,18 @@ or ADR, `sibling` when this diff follows its spec and the sibling lags behind, `
 neither is established. A `sibling` or `unknown` finding needs issue, fix, conditions and at least
 one sibling citation in `sites` or the evidence.
 
+`pre_existing` is optional and never a verdict: a defect in this repository that was there before
+the diff, that the diff did not make worse and that none of your hypotheses is about, Critical or
+High by the same levels, which you met on the path. Do not look for one; at most 3; none of a class
+the digest lists as switched off.
+
 Write evidence and finding texts in Russian; identifiers and paths stay in latin script.
 Before writing them, Grep `^### ` in ~/.claude/rules/response-style.md for the line numbers and Read
 only its §Register, §Terminology and §Syntax, with `offset` and `limit`.
 
 Final message — this envelope and nothing after it:
-{"verdicts": [{"id": "H1", "verdict": "BROKEN|CLEAN|INCONCLUSIVE", "evidence": "...", "confidence": 80, "runtime": false, "decision_confirmed": true, "finding": {..., "fix_side": "here|sibling|unknown — contract: hypotheses only"}}]}
+{"verdicts": [{"id": "H1", "verdict": "BROKEN|CLEAN|INCONCLUSIVE", "evidence": "...", "confidence": 80, "runtime": false, "decision_confirmed": true, "finding": {..., "fix_side": "here|sibling|unknown — contract: hypotheses only"}}],
+ "pre_existing": [{"site": "app/Old.php:42", "issue": "what is wrong", "why": "why it is serious"}]}
 ```
 
 A BROKEN verdict then goes to the skeptic like any Critical/High (`verify.md`); what a refutation

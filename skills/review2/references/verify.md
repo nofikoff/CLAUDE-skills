@@ -56,8 +56,8 @@ independent reader told to knock it down.
 
 ### When it runs
 
-On **every surviving Critical and High** — in deep / final those that clear their confidence bar, in quick
-after the self-refutation re-read — and on **every BROKEN verdict** of a hypothesis checker
+On **every surviving Critical and High** — in deep / final those that clear their confidence bar, in final
+also its self-check (`review2-full` Step F3), in quick after the self-refutation re-read — and on **every BROKEN verdict** of a hypothesis checker
 (`hypotheses.md`), whatever severity the checker gave it. Medium and Low findings never enter it
 and carry neither `[verified]` nor `[unverified]`: there the verification costs more than the
 finding is worth.

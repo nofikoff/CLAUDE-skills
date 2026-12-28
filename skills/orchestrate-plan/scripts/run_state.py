@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
-"""Where an /orchestrate-plan run stands, computed from the plan, git and the state file.
+"""Where an /orchestrate-plan run stands, and how its plan is packed into a Session Map.
 
 Usage:  run_state.py status --plan <path> --state <path>      (cwd: the repo root)
+        run_state.py pack --plan <path> --for bundle|session --target <K>
+                          [--alone <ids>] [--split-before <ids>] [--only <ids>]
 
-Read-only. Prints one JSON object: next_action (the table of ../SKILL.md §L1), done {step: {source, shas}},
+Both are read-only. Exit 2 on bad arguments, an unreadable file or a plan that cannot be packed.
+
+`status` prints one JSON object: next_action (the table of ../SKILL.md §L1), done {step: {source, shas}},
 reverted, unrecorded and unverified [{step_id, shas}] (unverified skips the shas in verified and verify_skipped),
 drift [{sha, subject}], reopen_lines (closed Session Map lines holding an undone step), bundle (first open line,
-undone steps only, all_done; null when none is open), missing_from_map, review_stale, warnings.
-Exit 2 on bad arguments or an unreadable file. A stop is a value of `next_action`, not an exit.
+undone steps only, their total_kb, all_done; null when none is open), missing_from_map, review_stale, warnings.
+A stop is a value of `next_action`, not an exit.
+
+`pack` prints the `## Session Map` section to write, then `steps:` (id=weight, skipped ids), `bundling:` and
+`warning:` lines. A map with no `packed-for` marker, or with the marker asked for, prints `map: as-is` instead of
+a section. A map packed for another window keeps its `[x]` lines and repacks its `[ ]` steps, less those the
+Progress Log lists as completed. `--alone`: these steps share a line with nobody. `--split-before`: a new line
+starts at each of these. `--only`: just the lines for these steps, numbered after the last one of the map.
 
 Step truth lives here and not in the orchestrator's prose because prose cannot be tested, and
 the Progress Log alone cannot answer it: a commit can land without an entry (a truncated
@@ -16,6 +26,7 @@ entry, and why the entry still counts without a marker: docs/adr/adr-025-step-tr
 """
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -33,6 +44,17 @@ MAP_LINE = re.compile(r"^- \[([ xX])\]\s+(\S+)(?:\s+\(~[^)]*\))?\s+Steps?\s+(.+)
 COMPLETED = re.compile(r"^\*\*Completed steps:\*\*\s*(.*)$")
 MARKER = re.compile(r"\[plan: ([^\]]+)\]\s*$")
 REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{7,40})", re.M)
+PACKED_FOR = re.compile(r"packed-for:\s*(\w+)\s+(\d+)K\b")
+
+# Thousands of tokens a step is expected to take. The only home of these numbers and conditions.
+HEAVY, MEDIUM, LIGHT = 120, 70, 30
+HEAVY_WORDS = re.compile(r"\b(?:refactor|migration|audit|investigate|sweep)s?\b", re.I)
+FILE_NAME = re.compile(
+    r"(?<![\w.@$*\[\]/~}-])(?:"
+    r"(?:[\w.@$*\[\]/~-]|\{[^{}\s]*\})+(?<=[\w*}\]])\.(?:php|jsx?|tsx?|mjs|cjs|vue|py|go|kt|swift|sh|md|json|ya?ml"
+    r"|toml|xml|neon|ini|conf|tf|sql|csv|txt|html|s?css|lock)\b(?!\()"
+    r"|(?:[\w.@$*\[\]~-]*/)*(?:Dockerfile|Makefile|\.env(?:\.\w+)*|\.(?:git|docker)ignore)(?![\w/-]))")
+NOT_FILES = {"Next.js", "Node.js", "Nuxt.js", "Vue.js"}
 
 
 class Failure(Exception):
@@ -45,13 +67,15 @@ def norm(step_id):
 
 
 def parse_plan(text):
-    steps, map_rows, logged = [], [], set()
+    """`notes`: what the Session Map section holds besides its lines — the packed-for marker, or a line nobody can read."""
+    steps, map_rows, logged, notes = [], [], set(), []
     section, fence, meta, current = "", False, False, None
     for line in text.splitlines():
-        if line.startswith("```"):
-            fence = not fence
-            continue
-        if fence:
+        if line.startswith("```") or fence:
+            if line.startswith("```"):
+                fence = not fence
+            if current is not None:
+                current["body"].append(line)
             continue
         if line.startswith("## "):
             section = line.strip()
@@ -59,7 +83,9 @@ def parse_plan(text):
             m = MAP_LINE.match(line)
             if m:
                 ids = m.group(3).split(" — ")[0]
-                map_rows.append({"closed": m.group(1) != " ", "session_id": m.group(2), "ids": ids})
+                map_rows.append({"closed": m.group(1) != " ", "session_id": m.group(2), "ids": ids, "raw": line})
+            elif line.strip() and not line.startswith("## "):
+                notes.append(line)
             continue
         if section == "## Progress Log":
             m = COMPLETED.match(line)
@@ -80,10 +106,30 @@ def parse_plan(text):
             for pattern in HEADINGS:
                 m = pattern.match(line)
                 if m:
-                    current = {"id": m.group(1), "skip": False}
+                    current = {"id": m.group(1), "skip": False, "body": []}
                     steps.append(current)
                     break
-    return steps, map_rows, logged
+        elif current is not None:
+            current["body"].append(line)
+    return steps, map_rows, logged, notes
+
+
+def weigh(step):
+    """`body` holds no plan-meta: the paths and commands there are declarations, not work the step describes."""
+    body = "\n".join(step["body"]).strip()
+    fence = re.compile(r"^[ \t]*```.*?(?:^[ \t]*```|\Z)", re.M | re.S)
+    prose = re.sub(r"https?://\S+", " ", fence.sub(" ", body))
+    names = {re.sub(r"^(?:\*\*(?!/)|\[)*(?:\./)?", "", n) for n in FILE_NAME.findall(prose)} - NOT_FILES
+    # A bare name is the same file as a path ending in it; `{A,B}.vue` names two.
+    names = [n for n in names if not any(other.endswith("/" + n) for other in names)]
+    files = sum(math.prod(group.count(",") + 1 for group in re.findall(r"\{[^{}]*\}", n)) for n in names)
+    words = re.sub(r"\S*/\S*", " ", FILE_NAME.sub(" ", prose))
+    lines = len(body.splitlines())
+    if lines > 120 or files > 3 or HEAVY_WORDS.search(words):
+        return HEAVY
+    if lines >= 30 or fence.search(body) or files:
+        return MEDIUM
+    return LIGHT
 
 
 def expand_ids(spec, steps):
@@ -203,7 +249,7 @@ def review_stale(sha, head):
 
 def status(plan_path, state):
     with open(plan_path, encoding="utf-8") as fh:
-        steps, map_rows, logged = parse_plan(fh.read())
+        steps, map_rows, logged, _ = parse_plan(fh.read())
 
     head = git("rev-parse", "HEAD").stdout.strip()
     warnings = []
@@ -265,7 +311,9 @@ def status(plan_path, state):
                 reopen.append(row["session_id"])
         elif bundle is None:
             remaining = [i for i in ids if i in live_ids and i not in done]
-            bundle = {"session_id": row["session_id"], "steps": remaining, "all_done": not remaining}
+            total = sum(weigh(s) for s in steps if s["id"] in remaining)
+            bundle = {"session_id": row["session_id"], "steps": remaining, "total_kb": total,
+                      "all_done": not remaining}
     missing = [i for i in live_ids if i not in done and i not in mapped]
 
     if drift:
@@ -291,15 +339,119 @@ def status(plan_path, state):
     return result
 
 
+def greedy(items, target, alone, split_before):
+    """`items` are (step_id, weight) in the order they run."""
+    lines, cur = [], []
+    for step_id, weight in items:
+        full = sum(w for _, w in cur) + weight > target
+        if cur and (full or step_id in alone or step_id in split_before or cur[-1][0] in alone):
+            lines.append(cur)
+            cur = []
+        cur.append((step_id, weight))
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def pack(plan_path, window, target, alone=(), split_before=(), only=()):
+    with open(plan_path, encoding="utf-8") as fh:
+        steps, rows, logged, notes = parse_plan(fh.read())
+    if not steps:
+        raise Failure("в плане нет ни одного шага с каноническим заголовком")
+    live = [(s["id"], weigh(s)) for s in steps if not s["skip"]]
+    weight = dict(live)
+    skipped = [s["id"] for s in steps if s["skip"]]
+    summary = "steps: " + ", ".join(f"{i}={w}K" for i, w in live)
+    if skipped:
+        summary += " | skip: " + ", ".join(skipped)
+
+    marker = next((n for n in notes if "packed-for" in n), None)
+    packed = PACKED_FOR.search(marker) if marker else None
+    if marker and not packed:
+        raise Failure(f"не читается маркер карты: {marker.strip()}")
+    mapped = {i for row in rows for i in expand_ids(row["ids"], steps)}
+    missing = [i for i, _ in live if i not in mapped and i not in logged]
+    warnings, kept = [], []
+
+    if only:
+        items = [(i, weight[i]) for i in only if i in weight]
+        kept_rows, first_open = rows, not any(not r["closed"] for r in rows)
+    elif not rows:
+        items, kept_rows, first_open = live, [], True
+    elif not packed or (packed.group(1), int(packed.group(2))) == (window, target):
+        reason = "упакована под это окно" if packed else "нет packed-for, карта написана вручную"
+        out = [f"map: as-is — {reason}", summary]
+        if missing:
+            out.append("warning: шагов нет в карте: " + ", ".join(missing))
+        return "\n".join(out)
+    else:
+        unread = [n for n in notes if n.startswith("- [")]
+        if unread:
+            raise Failure(f"не читается строка карты: {unread[0]}")
+        # Map order, not document order: a line order chosen for a dependency survives the repack.
+        wanted = dict.fromkeys(i for r in rows if not r["closed"] for i in expand_ids(r["ids"], steps))
+        items = [(i, weight[i]) for i in wanted if i in weight and i not in logged]
+        dropped = [i for i in wanted if i not in weight and i not in skipped]
+        if dropped:
+            warnings.append("шагов из карты нет в плане: " + ", ".join(dropped))
+        if missing:
+            warnings.append("шагов нет в карте: " + ", ".join(missing))
+        extra = [n for n in notes if n != marker]
+        if extra:
+            warnings.append(f"в секции карты есть другой текст, сохрани его: {extra[0].strip()}")
+        kept_rows, first_open = [r for r in rows if r["closed"]], True
+        kept = [r["raw"] for r in kept_rows]
+
+    being_packed = {i for i, _ in items}
+    for option, ids in (("--only", only), ("--alone", alone), ("--split-before", split_before)):
+        unknown = [i for i in ids if i not in being_packed]
+        if unknown:
+            raise Failure(f"{option}: шаг не упаковывается этим вызовом: {', '.join(unknown)}")
+
+    number = max((int(n) for r in kept_rows for n in re.findall(r"\d+", r["session_id"])), default=0)
+    lines = greedy(items, target, set(alone), set(split_before))
+    new = []
+    for offset, line in enumerate(lines, 1):
+        total, ids = sum(w for _, w in line), ", ".join(i for i, _ in line)
+        current = " — **current**" if first_open and offset == 1 else ""
+        new.append(f"- [ ] S{number + offset} (~{total}K) Steps {ids}{current}")
+
+    total = sum(w for _, w in items)
+    out = new if only else ["## Session Map", f"<!-- packed-for: {window} {target}K -->", "", *kept, *new]
+    out = [*out, "", summary,
+           f"bundling: Σ={total}K, target={target}K, expected≈{-(-total // target)}, actual={len(lines)}"]
+    return "\n".join(out + [f"warning: {w}" for w in warnings])
+
+
+def id_list(text):
+    return [norm(i) for i in text.split(",") if i.strip()]
+
+
+def kilo(text):
+    value = int(re.sub(r"[Kk]$", "", text))
+    if value <= 0:
+        raise ValueError(text)
+    return value
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="run_state.py")
     commands = parser.add_subparsers(dest="command", required=True)
     cmd = commands.add_parser("status")
     cmd.add_argument("--plan", required=True)
     cmd.add_argument("--state", required=True)
+    cmd = commands.add_parser("pack")
+    cmd.add_argument("--plan", required=True)
+    cmd.add_argument("--for", dest="window", choices=("bundle", "session"), required=True)
+    cmd.add_argument("--target", type=kilo, required=True, help="thousands of tokens: 600 or 600K")
+    for option in ("--alone", "--split-before", "--only"):
+        cmd.add_argument(option, type=id_list, default=[], help="comma list of step ids")
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "pack":
+            print(pack(args.plan, args.window, args.target, args.alone, args.split_before, args.only))
+            return 0
         with open(args.state, encoding="utf-8") as fh:
             state = json.load(fh)
         result = status(args.plan, state)

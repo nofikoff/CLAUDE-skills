@@ -47,6 +47,8 @@ Extract every actionable finding, keeping its severity and its `file:line` + pro
 
 **Out of scope: «Для соседнего репо».** Its blocks are contract defects whose fix lies in the sibling repository, or whose side the review could not establish (`review2/references/report.md` §What stays out of «Сводная таблица»); a fix here would bend this side's correct contract to the sibling's lag. Not applied; each block goes under «Требует решения автора» as it stands — the section's header line with the sibling, its ref and sha, then the block with its sibling `file:line`. A `[contract]` row of «Сводная таблица» is an ordinary finding of this repo and is fixed.
 
+**Out of scope: «Старые ошибки вне diff».** Serious defects older than the diff, which no skeptic checked. Never fixed here, with a request to bring the MR to merge or without one; the summary names them in one line, and the author decides whether one becomes a debt entry.
+
 ## 2. Enumerate the scope first (visible scope)
 
 Before any edit, print the enumeration — one line per finding, using the finding's own wording + its `file:line` so the mapping stays obvious. Order by severity. End it with **«Прогнать linter + тесты проекта»** (the mandatory verify item, §4). The enumeration is mandatory even for a single finding: it IS the visible scope that earns the skill its autonomy, so no approval gate follows it, and the only later stops are forks and false positives (§3) — reported, never asked. Work it in order, reporting each item as it closes (`~/.claude/CLAUDE.md` §Progress visibility). A sub-issue surfacing mid-fix is added to the enumeration, out loud, before you work it.
@@ -92,3 +94,4 @@ After the last enumerated item closes, print:
 - **Документы** — document findings applied on the author's request to bring the MR to merge (§3), each with its `file:line`. Omit if none.
 - **Пропущено** — findings deliberately not applied (false positive / contradicts CLAUDE.md), and those of an earlier review that the latest one did not repeat (§0), each with the reason. Omit if none.
 - **Требует решения автора** — trade-off / DEBATE forks left for the user, document-fix rows (§3) and the document proposals (§1) that were not applied, as «было → станет» blocks, and the «Для соседнего репо» blocks (§1) as they stand. Omit if none.
+- **Старые ошибки вне diff** — one line: how many the report names and their `file:line`, not fixed, not checked by a skeptic, for the author to decide on a debt entry. Omit if none.

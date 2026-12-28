@@ -209,10 +209,12 @@ Final message — this envelope and nothing after it:
   "drift": [{"doc": "path:line", "says": "...", "must_say": "...", "form": "...", "cause": "..."}],
   "edge_cases": ["an input or state the tests should cover"],
   "questions": [{"question": "...", "options": ["...", "..."], "affects": ["C1"]}],
+  "pre_existing": [{"site": "app/Old.php:42", "issue": "...", "why": "..."}],
   "coverage": "which categories were covered, which were not and why"
 }
 ```
-`status: "partial"` when you could not cover the whole diff.
+`status: "partial"` when you could not cover the whole diff. `pre_existing` is optional: only what
+common.md §What counts as a finding admits to it.
 ````
 
 Save the agent's final message as `.review2-run/envelopes/reader-1.json`, as returned

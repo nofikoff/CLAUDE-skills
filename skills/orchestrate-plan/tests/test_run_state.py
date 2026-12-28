@@ -402,7 +402,7 @@ class NextAction(RepoCase):
         self.set_plan(plan_text(log=entry("1.1", "1.2", "2.1")), "chore(orchestrator): record [plan: orchestrator]")
         result = self.status(verified={sha: "IMPLEMENTS" for sha in shas.values()})
         self.assertEqual(result["next_action"], "close_line")
-        self.assertEqual(result["bundle"], {"session_id": "S1", "steps": [], "all_done": True})
+        self.assertEqual(result["bundle"], {"session_id": "S1", "steps": [], "total_kb": 0, "all_done": True})
 
     def test_phase3(self):
         result = self.status(verified=self.done_all())
@@ -444,7 +444,12 @@ class NextAction(RepoCase):
 
     def test_two_lines_take_the_first_open_one(self):
         self.set_plan(plan_text(lines=[(False, "S1", "1.1"), (False, "S2", "1.2, 2.1")]))
-        self.assertEqual(self.status()["bundle"], {"session_id": "S1", "steps": ["1.1"], "all_done": False})
+        self.assertEqual(self.status()["bundle"],
+                         {"session_id": "S1", "steps": ["1.1"], "total_kb": 30, "all_done": False})
+
+    def test_bundle_weight_counts_only_the_undone_steps(self):
+        self.set_plan(plan_text(log=entry("1.1")))
+        self.assertEqual(self.status()["bundle"]["total_kb"], 60)
 
 
 class BlockedExits(RepoCase):
@@ -490,6 +495,219 @@ class BlockedExits(RepoCase):
 
     def test_session_map_not_fully_closed_returns_to_the_line(self):
         self.assertEqual(self.status()["next_action"], "dispatch")
+
+
+HEAVY = "Names `a.php`, `b.php`, `c.php` and `d.php`."
+MEDIUM = "Names `a.php`."
+LIGHT = "Nothing to weigh."
+
+
+class PackCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.plan = Path(self._tmp.name) / "tasks.md"
+
+    def write(self, steps, tail="", skip=()):
+        """`steps` are (step_id, body); no git here, since pack never reads it."""
+        out = ["# Tasks", ""]
+        for step_id, body in steps:
+            out += [f"### Step {step_id}: do it", ""]
+            if step_id in skip:
+                out += ["<!-- plan-meta:", "skip: true", "-->", ""]
+            out += [body, ""]
+        self.plan.write_text("\n".join(out) + tail, encoding="utf-8")
+
+    def run_pack(self, *args, window="bundle", target="600"):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "pack", "--plan", str(self.plan), "--for", window, "--target", target, *args],
+            capture_output=True, text=True,
+        )
+
+    def pack(self, *args, **kw):
+        r = self.run_pack(*args, **kw)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def lines(self, *args, **kw):
+        return [line for line in self.pack(*args, **kw).splitlines() if line.startswith("- [")]
+
+    def refused(self, *args, **kw):
+        r = self.run_pack(*args, **kw)
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        return r.stderr
+
+
+class Weighing(PackCase):
+    def weight(self, body):
+        self.write([("1", body)])
+        summary = next(line for line in self.pack().splitlines() if line.startswith("steps: "))
+        return summary[len("steps: 1="):]
+
+    def test_length(self):
+        self.assertEqual(self.weight("\n".join(["x"] * 29)), "30K")
+        self.assertEqual(self.weight("\n".join(["x"] * 30)), "70K")
+        self.assertEqual(self.weight("\n".join(["x"] * 120)), "70K")
+        self.assertEqual(self.weight("\n".join(["x"] * 121)), "120K")
+
+    def test_files(self):
+        self.assertEqual(self.weight(LIGHT), "30K")
+        self.assertEqual(self.weight("`a.php`, `b.php`, `c.php`"), "70K")
+        self.assertEqual(self.weight(HEAVY), "120K")
+
+    def test_files_without_an_extension(self):
+        self.assertEqual(self.weight("`x/Dockerfile`, `Makefile`, `.gitignore`, `.env.example`"), "120K")
+        self.assertEqual(self.weight("reads process.env.TOKEN and import.meta.env"), "30K")
+
+    def test_one_file_named_twice_is_one(self):
+        self.assertEqual(self.weight("[a.md](./a.md), src/x/b.ts, then b.ts, **b.ts**, `src/x/b.ts:12`, c.ts"), "70K")
+
+    def test_braces_name_several_files(self):
+        self.assertEqual(self.weight("`src/{A,B,C,D}.vue`"), "120K")
+        self.assertEqual(self.weight("`users/{id}/a.php`"), "70K")
+
+    def test_links_calls_and_product_names_are_not_files(self):
+        self.assertEqual(self.weight("https://x.io/a.html, response.json(), Next.js"), "30K")
+
+    def test_code_block(self):
+        self.assertEqual(self.weight("```\nrun\n```"), "70K")
+        self.assertEqual(self.weight("- item\n  ```\n  run\n  ```"), "70K")
+
+    def test_heavy_words(self):
+        self.assertEqual(self.weight("Two Migrations and nothing else"), "120K")
+        self.assertEqual(self.weight("see `src/audit/index` and `audit-log.ts`"), "70K")
+        self.assertEqual(self.weight("```\nmake audit\n```"), "70K")
+
+    def test_plan_meta_weighs_nothing(self):
+        meta = "<!-- plan-meta:\ngate_commands:\n  test_quick: \"pytest a.py b.py c.py d.py migration\"\n-->"
+        self.assertEqual(self.weight(meta + "\n\n" + LIGHT), "30K")
+
+
+class Packing(PackCase):
+    FIVE = [(f"1.{i}", HEAVY) for i in range(1, 6)]
+
+    def test_new_map(self):
+        self.write(self.FIVE + [("2.1", MEDIUM), ("2.2", LIGHT)])
+        self.assertEqual(self.pack(), "\n".join([
+            "## Session Map",
+            "<!-- packed-for: bundle 600K -->",
+            "",
+            "- [ ] S1 (~600K) Steps 1.1, 1.2, 1.3, 1.4, 1.5 — **current**",
+            "- [ ] S2 (~100K) Steps 2.1, 2.2",
+            "",
+            "steps: 1.1=120K, 1.2=120K, 1.3=120K, 1.4=120K, 1.5=120K, 2.1=70K, 2.2=30K",
+            "bundling: Σ=700K, target=600K, expected≈2, actual=2",
+            "",
+        ]))
+
+    def test_session_target(self):
+        self.write(self.FIVE)
+        out = self.pack(window="session", target="320K")
+        self.assertIn("<!-- packed-for: session 320K -->", out)
+        self.assertEqual([line.split("Steps ")[1] for line in self.lines(window="session", target="320K")],
+                         ["1.1, 1.2 — **current**", "1.3, 1.4", "1.5"])
+
+    def test_skipped_steps_are_named_and_not_packed(self):
+        self.write([("1", LIGHT), ("2", HEAVY), ("3", LIGHT)], skip=("2",))
+        self.assertEqual(self.lines(), ["- [ ] S1 (~60K) Steps 1, 3 — **current**"])
+        self.assertIn("steps: 1=30K, 3=30K | skip: 2\n", self.pack())
+
+    def test_a_step_that_runs_alone(self):
+        self.write([(str(i), LIGHT) for i in range(1, 6)])
+        self.assertEqual([line.split("Steps ")[1] for line in self.lines("--alone", "3")],
+                         ["1, 2 — **current**", "3", "4, 5"])
+
+    def test_a_split_before_a_step(self):
+        self.write([(str(i), LIGHT) for i in range(1, 6)])
+        self.assertEqual([line.split("Steps ")[1] for line in self.lines("--split-before", "S3, 5")],
+                         ["1, 2 — **current**", "3, 4", "5"])
+
+    def test_override_for_an_unknown_step_is_refused(self):
+        self.write([("1", LIGHT), ("2", LIGHT)], skip=("2",))
+        self.assertIn("--alone", self.refused("--alone", "9"))
+        self.assertIn("--split-before", self.refused("--split-before", "2"))
+
+    def test_repack_for_another_window(self):
+        closed = "- [x] S1 (~120K) Steps 1.1 — done 2026-05-09 14:05–15:40 (1h35m)"
+        self.write(self.FIVE, "\n".join([
+            "", "## Session Map", "<!-- packed-for: session 320K -->", "", closed,
+            "- [ ] S2 (~240K) Steps 1.2, 1.3 — **current**", "- [ ] S3 (~240K) Steps 1.4, 1.5", "",
+        ]))
+        self.assertIn("<!-- packed-for: bundle 600K -->", self.pack())
+        self.assertEqual(self.lines(), [closed, "- [ ] S2 (~480K) Steps 1.2, 1.3, 1.4, 1.5 — **current**"])
+
+    def test_repack_leaves_out_completed_steps(self):
+        self.write(self.FIVE, "\n".join([
+            "", "## Session Map", "<!-- packed-for: bundle 600K -->", "",
+            "- [ ] S1 (~600K) Steps 1.1-1.5 — **current**", "",
+            "## Progress Log", "", "### S1.step-1.1 — 2026-05-09", "**Completed steps:** 1.1", "",
+        ]))
+        self.assertEqual(self.lines(window="session", target="320"), [
+            "- [ ] S1 (~240K) Steps 1.2, 1.3 — **current**", "- [ ] S2 (~240K) Steps 1.4, 1.5",
+        ])
+
+    def test_repack_keeps_the_order_of_the_map(self):
+        self.write([("1", LIGHT), ("2", LIGHT), ("3", LIGHT)], "\n".join([
+            "", "## Session Map", "<!-- packed-for: session 320K -->", "",
+            "- [ ] S1 (~60K) Steps 3, 1", "- [ ] S2 (~30K) Steps 2", "",
+        ]))
+        self.assertEqual(self.lines(), ["- [ ] S1 (~90K) Steps 3, 1, 2 — **current**"])
+
+    def test_repack_names_what_the_map_and_the_plan_disagree_on(self):
+        self.write([("1", LIGHT), ("2", LIGHT)], "\n".join([
+            "", "## Session Map", "<!-- packed-for: session 320K -->", "", "A note.", "",
+            "- [ ] S1 (~60K) Steps 1, 7", "",
+        ]))
+        out = self.pack()
+        self.assertIn("warning: шагов из карты нет в плане: 7\n", out)
+        self.assertIn("warning: шагов нет в карте: 2\n", out)
+        self.assertIn("warning: в секции карты есть другой текст, сохрани его: A note.\n", out)
+
+    def test_map_line_nobody_can_read_stops_the_repack(self):
+        self.write([("1", LIGHT)], "\n## Session Map\n<!-- packed-for: session 320K -->\n\n- [ ] S1: steps one\n"
+                                   "- [ ] S2 (~30K) Steps 1\n")
+        self.assertIn("S1: steps one", self.refused())
+
+    def test_map_that_fits_is_left_alone(self):
+        for marker in ("", "<!-- packed-for: bundle 600K -->\n"):
+            self.write([("1", LIGHT), ("2", LIGHT)], f"\n## Session Map\n{marker}\n- [ ] S1 (~30K) Steps 1\n")
+            out = self.pack()
+            self.assertTrue(out.startswith("map: as-is — "), out)
+            self.assertNotIn("## Session Map", out)
+            self.assertIn("warning: шагов нет в карте: 2\n", out)
+
+    def test_lines_for_new_steps_continue_the_numbering(self):
+        self.write([("1", LIGHT), ("2", LIGHT), ("3", LIGHT)],
+                   "\n## Session Map\n<!-- packed-for: bundle 600K -->\n\n- [x] S4 (~30K) Steps 1 — done 2026-05-09\n")
+        out = self.pack("--only", "2,3")
+        self.assertTrue(out.startswith("- [ ] S5 (~60K) Steps 2, 3 — **current**\n"), out)
+        self.assertNotIn("## Session Map", out)
+
+    def test_new_line_after_an_open_one_is_not_current(self):
+        self.write([("1", LIGHT), ("2", LIGHT)],
+                   "\n## Session Map\n<!-- packed-for: bundle 600K -->\n\n- [ ] S1 (~30K) Steps 1 — **current**\n")
+        self.assertEqual(self.lines("--only", "2"), ["- [ ] S2 (~30K) Steps 2"])
+
+    def test_printed_map_is_read_back(self):
+        self.write(self.FIVE)
+        section = self.pack().split("\nsteps: ")[0]
+        self.write(self.FIVE, "\n" + section + "\n")
+        self.assertTrue(self.pack().startswith("map: as-is — "))
+
+    def test_no_steps_is_exit_2(self):
+        self.plan.write_text("# Notes\n\n## Шаг 1 — foo\n", encoding="utf-8")
+        self.assertIn("нет ни одного шага", self.refused())
+
+    def test_bad_target_is_exit_2(self):
+        self.write([("1", LIGHT)])
+        for target in ("0", "big"):
+            self.refused(target=target)
+
+    def test_plan_is_not_written(self):
+        self.write(self.FIVE)
+        before = self.plan.read_bytes()
+        self.pack()
+        self.assertEqual(self.plan.read_bytes(), before)
 
 
 class Cli(RepoCase):
