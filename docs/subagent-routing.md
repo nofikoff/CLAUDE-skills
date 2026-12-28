@@ -152,7 +152,12 @@ Copy the report out of the worktree's `docs/_local/scratch/` before `git worktre
 
 ## Per-call effort
 
-Claude Code 2.1.292 added `effort` to the `Agent` tool; passed, it overrides the agent file's frontmatter. No stage passes it except §Fallback. Stepping the standard implementer down to `high` — a measured follow-up, not part of this routing — is therefore an `effort=` argument at `/orchestrate-plan` L3, never a second implementer file copying the body. `reviewer` and `verifier` differ in tools and stay two files.
+Claude Code 2.1.292 added `effort` to the `Agent` tool; passed, it overrides the agent file's frontmatter. No stage passes it except §Fallback. A tier that ever needs its own effort gets an `effort=` argument at `/orchestrate-plan` L3, never a second implementer file copying the body. `reviewer` and `verifier` differ in tools and stay two files.
+
+**`implementer` stays at `xhigh` on both tiers — measured 2026-12-28** on `claude-opus-5-6` and `claude-sonnet-5-6`: three synthetic 4-step bundles in small Python repos, two runs per effort and bundle (one for Sonnet at `medium`). All gates, envelopes and hidden tests passed at every level, so only two blind judges (place 0–1, 1 is best) and scripted defect probes tell the levels apart. Two runs of one setup differed by up to 0.85 in place, and a real bundle is many times longer: lowering the effort takes a larger measurement than this one.
+
+- **Rejected: `medium` for the strong tier.** It cost 29 % less ($1.29 against $1.82 a bundle) and placed higher on the two easier bundles, but on the hardest one both judges preferred `xhigh` (0.87 against 0.46), and the strong tier exists for such steps.
+- **Rejected: `high` for the standard tier.** It cost 37 % less ($0.68 against $1.08), but each of its two runs on the job-queue bundle had a real defect — a job run before its time, an overflow in the backoff — and neither `xhigh` run did.
 
 ## Not now: `CLAUDE_CODE_SUBAGENT_MODEL`
 
