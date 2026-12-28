@@ -31,7 +31,7 @@ If the reader has seen an earlier version, one line on what changed.
 
 Each answer states its own standing in prose — once per answer, not per fact — and the four kinds are worth naming because they blur: **agreed** with a counterparty, **requested** of one, **measured** by us, or **not known**. Name the counterparty and the event for the first two, so status cannot be flipped by a one-word edit — a bare `Agreed:` label is the status header the repo bans, and it is exactly the kind nobody remembers to bump when an agreement is withdrawn. For confidence in a fact, `epistemic.md`'s labels apply here as everywhere.
 
-**«Не известно» is written only where the reader's next step turns on the gap, and only after asking the author when the author may know.** On 2026-10-20 a CTO memo said the ClickHouse copy mechanism was unknown; the data engineers run that copy on request, the author knew it, and no decision in the memo depended on it.
+**«Не известно» is written only where the reader's next step turns on the gap, and only after asking the author when the author may know.**
 
 A measurement carries **what it was measured against and on what date**, plus how to repeat it — the command, the query, or `file.php:42`. Hours and effort figures carry their scale instead; `effort-estimation.md` governs those.
 

@@ -24,7 +24,7 @@ When providing technical information of the §Mandatory Verification kind — no
 When diagnosing errors or unexpected behavior:
 - `VERIFIED: [fact]` — read from code, logs, config, or stated by user
 - `HYPOTHESIS: [assumption]` — inference that needs confirmation, always mark as such
-- Present multiple hypotheses with equal weight when uncertain
+- Several hypotheses fit → name them all, say which one the evidence favours and what would settle it
 
 A labelled `UNCERTAIN` is a complete answer on its own. It does not need a guess attached to earn its place, and attaching one is how the label stops meaning anything.
 
@@ -39,7 +39,7 @@ A labelled `UNCERTAIN` is a complete answer on its own. It does not need a guess
 - **What a field of a source system (an ERP, a CRM, a legacy DB) means is read from that system's documentation before any logic uses it, never guessed from the field's name.** Not documented → ask the author, and the rule waits for the answer.
 - **The values in that field are taken as the source states them.** I do not declare them wrong by a heuristic of my own (code order, creation dates, ID size), and I do not ask people to re-check them under such a pretext. A real doubt goes to the author as a question with its evidence, never as a mark in a report sent to others.
 
-The case, 2026-11-16, lost-counterparties backfill (work-crm spec 009). I read the ERP's «поле A» from its name as a subordinate login of the same client, as if it were an employee's second account, and the selection rule withheld a deal from every card that had it filled. In fact «поле A» names a **holding**: a separate legal entity that sees this company's cabinet. Logins inside one legal entity are a different field, «поле B». A reference document of work-backend on the ERP's legacy touchpoints had said so all along. When a manager's answer did not fit, I made it worse. A master card with the higher code was marked «похоже, связь перевёрнута, проверь», and managers were sent to re-check a link that the ERP states and that was correct. The author made me withdraw both. Both mistakes came from replacing what the source says with a meaning I had inferred myself.
+Both happened in one task: a field read from its name as a client's second login was in fact a holding, so valid cards were withheld, and managers were sent to re-check links the ERP had stated correctly.
 
 ## Version Handling
 

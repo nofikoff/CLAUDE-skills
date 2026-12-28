@@ -25,7 +25,7 @@ The second test matters more than the first because it hits the **generator** ra
 
 Without that pass the rule does not fire: filler is visible on re-reading, not while writing. While writing it feels like cohesion.
 
-**Test 2 fires earlier — at the moment the container count is chosen**, before there is content to put in the cells. A deletion pass cannot recover it, because by then every padded line is individually defensible; that is exactly what §The case below records. What survives at delivery is one count: equal item counts across every card, column or section is the signal to recount the content, not confirmation that it came out even. `response-style.md` §Before sending item 5 is that slot.
+**Test 2 fires earlier — at the moment the container count is chosen**, before there is content to put in the cells. A deletion pass cannot recover it, because by then every padded line is individually defensible. What survives at delivery is one count: equal item counts across every card, column or section is the signal to recount the content, not confirmation that it came out even. `response-style.md` §Before sending item 5 is that slot.
 
 ### What the rule does NOT license
 
@@ -34,14 +34,6 @@ Without that pass the rule does not fire: filler is visible on re-reading, not w
 - **Cutting a qualifier that changes a fact's standing.** «Не читал, беру из твоего сообщения» looks like a spare line and is not one.
 - **Shortening for the sake of brevity.** Length follows the amount of information. What gets cut is the empty, not the long.
 
-### The case this rule was written on
-
-2026-09-16, the access-control briefing. Card "Следующая система", three bullets, the second one: «Дороже остальных только первая: на ней мы фиксируем, что именно отдаём наружу». The author read it and asked why it looked like a grim banality — asked correctly, there is zero content in it.
-
-The diagnosis matters more than the line: a three-by-three card layout was chosen before there was content for nine bullets. There was content for six. The line is not "badly written" — it was written because a cell demanded filling.
-
 ### Rejected: a hook
 
-A lexical scan catches the loudest filler («важно отметить», «стоит понимать», «это не просто X, это Y») and misses exactly the class this rule exists for: «первая дороже остальных» carries no marker word at all.
-
-The better mechanical signal — a list item with no carrier in it (no digit, name, date or proper noun) — also fires on «нет права — значит запрет», i.e. on legitimate text, and a scan that fires on legitimate words trains me to ignore it. The terminology hook (`hooks/terminology_scan.py`) is a different class and does not reopen this: it matches exact banned forms, not filler.
+A lexical scan catches the loudest filler («важно отметить») and misses the class this rule exists for: «первая дороже остальных» carries no marker word. The better signal, a list item with no digit, name or date in it, also fires on legitimate text such as «нет права — значит запрет». The terminology hook does not reopen this: it matches exact banned forms, not filler.
