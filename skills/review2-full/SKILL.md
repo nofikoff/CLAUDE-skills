@@ -120,6 +120,8 @@ The waiting rules are canonical in `review2/references/verify.md`
   — `<role>` the key of `roles.json` in the agent's heading below, `<n>` its group
   number. It writes `.review2-run/envelopes/<role>-<n>.json` (`report.md` §Run
   directory); exit 2 means the answer does not parse, and it goes back to the agent.
+  Its output ends with the ids under the confidence bar, when there are any
+  (§Confidence thresholds).
 - **Aggregation starts at the last report, not the first.** Dedupe is a
   cross-agent operation: run it on a partial set and the corroboration signal
   («two agents independently found this») is decided by arrival order.
@@ -204,17 +206,23 @@ every check of your specialization you did not run, with the reason:
 ```
 ````
 
-### Confidence thresholds for final report
+### Confidence thresholds
 
-| Criticality | Minimum confidence to include |
-|-------------|-------------------------------|
-| Critical | >= 50 |
-| High | >= 65 |
-| Medium | >= 75 |
-| Low | >= 75 |
+The bars of deep and final are `THRESHOLDS` in `review2/scripts/review_run.py`, by mode and
+severity (the levels: `review2/references/report.md` §Finding fields), and `render` applies
+them. The session does two things about a finding under its bar: sends it to no skeptic — the
+`envelope` command names such ids as it saves each report — and gives it no fate. `render`
+cuts it and names it in «Покрытие» with its file, severity, confidence and claim; past a few
+in one file it counts the rest, and the report's `.json` holds them all. A grade the skeptic or
+the author changed is measured against the bar of the new grade.
+
+A merged defect is measured, and shown, by the highest confidence among its copies. So when
+any copy clears the bar, the kept id goes to a skeptic and gets a fate, even if `envelope`
+named that id.
 
 Rows made from hypotheses are exempt: the checker's confidence goes into the Confidence
-column, and their filter is the skeptic's verdict (`verify.md` §Verdicts).
+column, and their filter is the skeptic's verdict (`verify.md` §Verdicts). A finding flagged
+`unconfirmed-by-author` is not: its bar reads the confidence it had before the flag's cap.
 
 ### Agent 1: Bug Hunter (`bug-hunter`)
 Focus: logic errors, race conditions, null/undefined, off-by-one, incorrect comparisons, data loss risks.
@@ -316,9 +324,9 @@ Its entries go to the envelope's `knowledge` (and `drift` when it carries 7c), n
 
 After the last report of the last wave is in:
 - **Dedupe** issues found by multiple agents into `decisions.json` → `dedupe` (keep the most actionable `fix`; two agents independently reporting the same issue is corroboration — the kept finding still goes through the verify pass)
-- **Threshold** — a finding under the confidence table takes the fate `below_threshold`
+- **Threshold** — `render` applies it; a finding under its bar gets no skeptic and no fate from you (§Confidence thresholds)
 - **Adversarial verify pass** (see next section) on every surviving Critical/High and every BROKEN verdict
-- **Fates** for every candidate, then `decisions.json` and `render` per `review2/references/report.md`
+- **Fates** for every other candidate, then `decisions.json` and `render` per `review2/references/report.md`
 
 ### Adversarial verify pass (deep and final modes, mandatory)
 
@@ -326,9 +334,9 @@ The protocol is canonical in `review2/references/verify.md` («Adversarial verif
 pass») and shared with quick — read it there.
 What deep and final contribute on top:
 
-- The pass runs on Critical/High **after the threshold filter**, which deliberately
-  lets Critical in at >= 50. Those two numbers are a pair: the low admission bar is
-  only safe because everything above it is then attacked.
+- The pass runs on the Critical/High findings **that clear their confidence bar**, and
+  Critical has the lowest bar on purpose: it is only safe because everything above it
+  is then attacked.
 - Cap 8 skeptic groups per wave (quick's is 4).
 - **REFUTED demotes, as in quick** — the fate `not_a_problem`, shown with the skeptic's
   evidence. The finders are one model with correlated errors, so their agreement is not
@@ -382,8 +390,7 @@ Dispatched exactly as deep's finders — `Agent(subagent_type="reviewer", model=
 - the project-contract digest from the pre-flight, plus the two Step F0 additions,
 - the common instructions block from the Deep Review section above
   (finding fields, verify-before-reporting, one-finding-every-site, the envelope).
-  The confidence thresholds are not in it: they are applied at aggregation (Step F3,
-  final's own table).
+  The confidence thresholds are not in it: `render` applies them.
 
 Dispatch and waiting: Step 4 above.
 
@@ -523,7 +530,8 @@ In final mode the emphasis shifts to 7a: this pass already asks what becomes exp
 After all 7 F-agents complete:
 
 1. **Deduplicate** into `decisions.json` → `dedupe`: same finding from multiple
-   agents → one, keep highest confidence, keep the most actionable `fix`.
+   agents → one, keep the most actionable `fix`; `render` takes the highest
+   confidence among the copies.
 
 2. **Detect conflicts (DEBATE).** F3 and F4 are designed to disagree. If they
    touch the same area (same file ± 20 lines, or same module):
@@ -535,25 +543,15 @@ After all 7 F-agents complete:
      and give both findings the fate `debate`: a DEBATE entry is never a table
      row (`report.md` §What stays out of «Сводная таблица»).
 
-3. **Filter by confidence threshold** (final-mode thresholds are stricter than
-   deep — see below) — fate `below_threshold`.
+3. **Leave the findings under their confidence bar out** — no skeptic and no fate;
+   `render` cuts them (§Confidence thresholds). Final's bars are stricter than
+   deep's: it argues about what is BETTER, not about where the BUG is, and a
+   low-confidence opinion has no right to a table row.
 
 4. **Adversarial verify pass** on every surviving Critical/High — the canonical
    protocol in `review2/references/verify.md`, with the deep/final settings
    listed under «Adversarial verify pass» above. DEBATE entries and F7 findings
    are exempt, for the two different reasons stated there.
-
-### Confidence thresholds (final mode — stricter than deep)
-
-| Criticality | Min confidence to include |
-|-------------|---------------------------|
-| Critical (violates a contract documented in CLAUDE.md / ADR) | >= 60 |
-| High (clear layer leak, clear API smell, clear domain mismatch) | >= 70 |
-| Medium (suggested improvement) | >= 80 |
-| Low | >= 85 |
-
-Final argues about what is BETTER, not about where the BUG is — a low-confidence
-opinion has no right to reach the report.
 
 ### Final mode self-check (mandatory, runs after aggregation)
 
@@ -577,6 +575,6 @@ Confidence columns in both modes.
 
 Write `decisions.json` per `review2/references/report.md` — a record for every role
 of the mode (the extractor, checker and skeptic included when they ran; the floor
-rule's skips with their reason), a fate for every candidate, the floor line when
+rule's skips with their reason), a fate for every candidate that clears its confidence bar, the floor line when
 Step 2 fired — then run `render` and relay its output exactly as that file's
 §Render and the receipt says. The full report goes ONLY to the report file.

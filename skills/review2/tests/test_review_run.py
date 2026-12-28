@@ -1681,6 +1681,192 @@ class RoutingTest(Base):
         self.assertIn("[security] issue X1", md.split(f"## {rr.SEC_SUMMARY}")[1].split("##")[0])
 
 
+# ------------------------------------------------------------------ the confidence table
+
+class ConfidenceTableTest(Base):
+    """render applies the bars itself; the session gives fates only to what clears them."""
+
+    ROLE = {"deep": "bug-hunter", "final": "F1"}
+
+    def run_mode(self, findings, dispositions=None, mode="deep", skeptic=None, role=None, **dec):
+        r, role = self.repo, role or self.ROLE[mode]
+        r.init(mode)
+        r.envelope(f"{role}-1", {"findings": findings})
+        if mode == "deep":
+            r.envelope("extractor-1", {"hypotheses": [], "test_roots": ["tests"]})
+            roles = deep_roles()
+        else:
+            roles = [{"role": n, "status": "dispatched", "dispatches": [dispatch()]} for n in ("F1", "F2", "F3", "F4", "F5", "F6", "F7")]
+        if skeptic:
+            r.envelope("skeptic-1", {"verdicts": [dict({"target": f"{role}-1:B1", "evidence": "x"}, **skeptic)]})
+            roles.append(SKEPTIC)
+        r.decisions(dict({"roles": roles, "dispositions": {f"{role}-1:{k}": v for k, v in (dispositions or {}).items()}}, **dec))
+        return r.run("render")
+
+    def cut_block(self):
+        cov = self.repo.report().split(f"## {rr.SEC_COVERAGE}")[1].split("\n## ")[0].splitlines()
+        i = next(n for n, l in enumerate(cov) if l.startswith("- **Срезано порогом confidence:**"))
+        return [cov[i]] + [l for l in cov[i + 1:] if l.startswith("  - ")]
+
+    def test_each_bar_of_both_modes(self):
+        bars = {"deep": (("Critical", 50), ("High", 65), ("Medium", 75), ("Low", 75)),
+                "final": (("Critical", 60), ("High", 70), ("Medium", 80), ("Low", 85))}
+        for mode, rows in bars.items():
+            for sev, bar in rows:
+                self.assertTrue(rr.under_bar(mode, sev, bar - 1), (mode, sev))
+                self.assertFalse(rr.under_bar(mode, sev, bar), (mode, sev))
+        self.assertFalse(rr.under_bar("quick", "Low", 1))
+
+    def test_render_cuts_a_finding_without_a_fate(self):
+        for mode, below in (("deep", 74), ("final", 79)):
+            with self.subTest(mode=mode):
+                p = self.run_mode([dict(cand("B1"), confidence=below), dict(cand("B2"), confidence=90)], {"B2": "table"}, mode)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                md = self.repo.report()
+                self.assertNotIn("issue B1", table_of(md))
+                self.assertIn("issue B2", table_of(md))
+                self.assertIn("1 table + 1 below_threshold", md)
+                self.assertEqual(self.cut_block(), ["- **Срезано порогом confidence:** 1", f"  - `app/A.php`: **Medium {below}** :3 — issue B1"])
+
+    def test_finding_above_the_bar_still_needs_a_fate(self):
+        p = self.run_mode([dict(cand("B1"), confidence=75)])
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("у кандидата bug-hunter-1:B1 нет судьбы", p.stderr)
+
+    def test_below_threshold_by_hand_above_the_bar_is_refused(self):
+        p = self.run_mode([dict(cand("B1"), confidence=75)], {"B1": "below_threshold"})
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("confidence 75 не ниже порога Medium", p.stderr)
+
+    def test_below_threshold_by_hand_without_a_number_is_refused(self):
+        p = self.run_mode([cand("B1")], {"B1": "below_threshold"})
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("без confidence порог не применяется", p.stderr)
+
+    def test_confidence_that_is_not_a_number_is_a_refusal_not_a_traceback(self):
+        p = self.run_mode([dict(cand("B1"), confidence="высокая")], {"B1": "table"})
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("confidence 'высокая' не число", p.stderr)
+
+    def test_unverifiable_high_is_cut_and_says_why(self):
+        for mode in ("deep", "final"):
+            with self.subTest(mode=mode):
+                p = self.run_mode([dict(cand("B1", "High", **THREE), confidence=95)], mode=mode, skeptic={"verdict": "UNVERIFIABLE"})
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn("**High 60** :3 (скептик: UNVERIFIABLE) — issue B1", self.cut_block()[1])
+
+    def test_unverifiable_critical_stays_in_both_modes(self):
+        for mode in ("deep", "final"):
+            with self.subTest(mode=mode):
+                p = self.run_mode([dict(cand("B1", "Critical", **THREE), confidence=95)], {"B1": "table"}, mode, {"verdict": "UNVERIFIABLE"})
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn("[unverified] issue B1", table_of(self.repo.report()))
+                self.assertEqual(self.cut_block(), ["- **Срезано порогом confidence:** нет"])
+
+    def test_refuted_finding_under_the_bar_keeps_the_skeptics_evidence(self):
+        p = self.run_mode([dict(cand("B1", "High", **THREE), confidence=40)], skeptic={"verdict": "REFUTED"})
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("не not_a_problem", p.stderr)
+
+    UNANSWERED = {"flags": {"F1-1:B1": ["unconfirmed-by-author"]}}
+
+    def test_unanswered_question_does_not_drop_a_finding_at_its_bar(self):
+        for conf in (70, 95):
+            with self.subTest(confidence=conf):
+                p = self.run_mode([dict(cand("B1", "High", **THREE), confidence=conf)], {"B1": "table"}, "final",
+                                  {"verdict": "CONFIRMED"}, **self.UNANSWERED)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn("unconfirmed by author | F1 | 69 | High", table_of(self.repo.report()))
+
+    def test_unanswered_question_does_not_rescue_a_finding_under_its_bar(self):
+        p = self.run_mode([dict(cand("B1", "High", **THREE), confidence=66)], mode="final", **self.UNANSWERED)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("**High 66** :3 — issue B1", self.cut_block()[1])
+
+    def test_unverifiable_cuts_an_unanswered_high_like_any_other(self):
+        p = self.run_mode([dict(cand("B1", "High", **THREE), confidence=95)], mode="final", skeptic={"verdict": "UNVERIFIABLE"}, **self.UNANSWERED)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("**High 60** :3 (скептик: UNVERIFIABLE)", self.cut_block()[1])
+
+    def test_bar_and_row_take_the_highest_confidence_of_a_merge(self):
+        for mode in ("deep", "final"):
+            with self.subTest(mode=mode):
+                role = self.ROLE[mode]
+                p = self.run_mode([dict(cand("B1"), confidence=50), dict(cand("B2", "Low"), confidence=88), dict(cand("B3"), confidence=60)],
+                                  {"B1": "table"}, mode, dedupe=[{"keep": f"{role}-1:B1", "merged": [f"{role}-1:B2", f"{role}-1:B3"]}])
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn(f"| {role} | 88 | Medium", table_of(self.repo.report()))
+
+    def test_merge_whose_highest_number_is_under_the_bar_is_cut(self):
+        p = self.run_mode([dict(cand("B1"), confidence=50), dict(cand("B2"), confidence=74)],
+                          dedupe=[{"keep": "bug-hunter-1:B1", "merged": ["bug-hunter-1:B2"]}])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.cut_block(), ["- **Срезано порогом confidence:** 1", "  - `app/A.php`: **Medium 74** :3 — issue B1"])
+
+    def test_hypothesis_row_is_exempt(self):
+        r = self.repo
+        r.init("deep")
+        r.envelope("extractor-1", {"hypotheses": [hyp()], "test_roots": ["tests"]})
+        r.envelope("checker-1", {"verdicts": [{"id": "H1", "verdict": "BROKEN", "evidence": "app/A.php:3", "confidence": 10,
+                                               "finding": dict(cand("x"), sites=["app/A.php:3"])}]})
+        r.envelope("skeptic-1", {"verdicts": [{"target": "H1", "verdict": "CONFIRMED", "evidence": "x"}]})
+        r.decisions({"roles": deep_roles() + [CHECKER, SKEPTIC], "dispositions": {}})
+        p = r.run("render")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("issue x", table_of(r.report()))
+
+    def test_twenty_cut_findings_stay_one_line_per_file_security_first(self):
+        long = "Проверка прав выполняется после записи, поэтому `Guard::check()` видит уже изменённую строку и пропускает чужой заказ. Второе предложение."
+        found = [dict(cand(f"B{i}", "Low"), file=f"app/F{i % 5}.php", confidence=30 + i, issue=f"{long} {i}") for i in range(19)]
+        found.append(dict(cand("X1", "Low"), file="app/Z.php", confidence=10, security=True))
+        p = self.run_mode(found)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        head, *lines = self.cut_block()
+        self.assertEqual((head, len(lines)), ("- **Срезано порогом confidence:** 20", 6))
+        self.assertIn("`app/Z.php`: [security] **Low 10**", lines[0])
+        for line in lines:
+            self.assertEqual(line.count("`") % 2, 0, line)
+            self.assertLessEqual(max(len(x) for x in line.split(" · ")), 130, line)
+
+    def test_one_file_names_five_and_counts_the_rest(self):
+        found = [dict(cand(f"B{i}"), confidence=60 + i) for i in range(5)] + [dict(cand(f"L{i}", "Low"), confidence=50) for i in range(2)]
+        found.append(dict(cand("X1", "Low"), confidence=10, security=True))
+        p = self.run_mode(found)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        head, line = self.cut_block()
+        self.assertTrue(head.startswith("- **Срезано порогом confidence:** 8"), head)
+        self.assertTrue(line.startswith("  - `app/A.php`: [security] **Low 10** :3 — issue X1 · **Medium 64**"), line)
+        self.assertTrue(line.endswith("issue B1 · ещё 3: Medium 1, Low 2"), line)
+        record = json.loads((self.repo.path / REPORT).with_suffix(".json").read_text())
+        self.assertEqual(sum(f["disposition"] == "below_threshold" for f in record["findings"]), 8)
+
+    def test_exactly_five_in_a_file_are_all_named(self):
+        self.assertEqual(self.run_mode([dict(cand(f"B{i}"), confidence=60) for i in range(5)]).returncode, 0)
+        self.assertNotIn("ещё", self.cut_block()[1])
+
+    def test_short_claim_ends_at_a_sentence_or_a_word(self):
+        self.assertEqual(rr.short_claim("Кратко. Второе предложение уже длиннее сорока знаков. Третье."), "Кратко. Второе предложение уже длиннее сорока знаков")
+        self.assertEqual(rr.short_claim("слово " * 14 + "`Очень::длинный` хвост"), " ".join(["слово"] * 13) + "…")
+
+    def test_envelope_names_what_the_table_will_cut(self):
+        self.repo.init("deep")
+        src = self.repo.path / "a.output"
+        src.write_text(json.dumps({"findings": [dict(cand("B1", "high"), confidence=64), dict(cand("B2", "High"), confidence=65)]}))
+        p = self.repo.run("envelope", "--report", REPORT, "--name", "bug-hunter-1", "--from", str(src))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(p.stdout.strip().endswith("; ниже порога confidence: B1"), p.stdout)
+
+    def test_quick_has_no_bar_and_no_line(self):
+        p = self.quick([dict(cand("C1"), confidence=5)])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("Срезано порогом", self.repo.report())
+
+
+@unittest.skipUnless(old_python_available(), f"{OLD_PYTHON} ниже 3.13 не найден")
+class ConfidenceTableOldPythonTest(ConfidenceTableTest):
+    python = OLD_PYTHON
+
+
 # ------------------------------------------------------------------ ADR seeds by Affects
 
 ADR_TEXT = ("# ADR-{n}: {title}\n\n- **Affects:** {globs}\n\n## Context\n\nWhy.\n\n"

@@ -154,20 +154,24 @@ The one file of the run the session writes by hand, once, after the last agent r
   without an explicit `prev` is refused even with no escalation (`…а prev не передан явно…`). A run
   whose `escalation_auto` is missing or `null` — older skill text, `init` without the path list —
   keeps the checks of the first sentence only.
-- **`dispositions`** — every candidate id gets exactly one fate:
+- **`dispositions`** — every candidate id gets exactly one fate, and `below_threshold` is `render`'s to give:
   - `table` — a row of «Сводная таблица»;
   - `not_a_problem` — the skeptic refuted it (mandatory then), or a decision below covers it;
-  - `below_threshold` — deep / final confidence under the mode's bar, after `render` caps an
-    UNVERIFIABLE at 60;
+  - `below_threshold` — deep / final confidence under the mode's bar (`THRESHOLDS` in
+    `scripts/review_run.py`). Leave such an id out: `render` sets the fate after the regrades and caps of
+    `verify.md` and names the finding in «Покрытие». It refuses `table` under the bar, and
+    `below_threshold` on a finding that clears it or has no confidence. The cap of the
+    `unconfirmed-by-author` flag comes after the bar and changes only the number shown;
   - `eliminated_by_author` — an author's answer removed it; a question left without an answer never does,
     so together with the `unconfirmed-by-author` flag `render` refuses it;
   - `hypothetical_future` — final's self-check dropped it;
   - `debate` — final only: an F3 or F4 finding folded into a DEBATE entry.
 
-  None or two → `render` refuses; a merged id takes no fate of its own. Hypotheses need none:
+  None (other than under the bar) or two → `render` refuses; a merged id takes no fate of its own. Hypotheses need none:
   their rows come from the verdicts.
 - **`dedupe`** — the kept id and the ids folded into it; two roles reporting one defect is
-  corroboration, and the kept finding still goes through the skeptic. A `code-review-1:CR<n>` item
+  corroboration, and the kept finding still goes through the skeptic. In deep / final its bar and its
+  row take the highest confidence among the merged copies; the severity stays its own. A `code-review-1:CR<n>` item
   merges into a reader candidate only — the reader's row keeps its severity, fix and example, and
   its Issue cell gains `(также: code-review CR<n>)`.
 - **`severity`** — a grade an author's answer changed. A skeptic's re-grade comes from its own

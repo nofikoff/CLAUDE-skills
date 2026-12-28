@@ -74,10 +74,17 @@ VERDICT_ICON = {"CLEAN": "🟢", "BROKEN": "🔴", "INCONCLUSIVE": "🟡", "UNCH
 
 TAG_ORDER = ("security", "contract", "semantics", "disputed", "fix-unconfirmed", "fix-broken", "verified", "unverified", "clarified")
 
+# The lowest confidence a finder's finding enters the table with, per mode; the one home of these numbers. Quick has none.
 THRESHOLDS = {
     "deep": {"Critical": 50, "High": 65, "Medium": 75, "Low": 75},
     "final": {"Critical": 60, "High": 70, "Medium": 80, "Low": 85},
 }
+# Clears the Critical bar of both modes and the High bar of neither (verify.md §Verdicts).
+UNVERIFIABLE_CAP = 60
+# Lowers the number a Critical/High shows while its question has no answer; the bar is measured before it.
+UNCONFIRMED_CAP = 69
+# Cut findings named per file in «Покрытие»; the .json record next to the report keeps them all.
+CUT_SHOWN = 5
 HYPOTHESIS_CAP = {"quick": 6, "deep": 12}
 DISPOSITIONS = ("table", "not_a_problem", "below_threshold", "eliminated_by_author", "hypothetical_future", "debate")
 FIX_SOURCES = ("prev-finding", "prev-claim", "fix-commit")
@@ -1092,6 +1099,39 @@ def resolve_hypotheses(run, skeptic, paths):
 
 # ---------------------------------------------------------------- findings
 
+def as_confidence(value):
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def under_bar(mode, severity, confidence):
+    """No number, no bar: a skeptic's own finding carries no confidence, and quick has no thresholds."""
+    conf = as_confidence(confidence)
+    return mode in THRESHOLDS and severity in SEVERITIES and conf is not None and conf < THRESHOLDS[mode][severity]
+
+
+def apply_threshold(mode, f, fate, errors):
+    """The fate after the confidence table: render sets `below_threshold`, and refuses a fate that contradicts the table."""
+    if mode not in THRESHOLDS or f["severity"] not in SEVERITIES:
+        return fate
+    raw = f.get("confidence")
+    if raw is not None and as_confidence(raw) is None:
+        errors.append(f"{f['id']}: confidence {raw!r} не число")
+        return fate
+    cut = under_bar(mode, f["severity"], raw)
+    if cut and fate is None and f["skeptic"] != "REFUTED":
+        return "below_threshold"
+    if cut and fate == "table":
+        errors.append(f"{f['id']}: confidence {raw} ниже порога {f['severity']} — убери судьбу, render срежет находку сам")
+    if not cut and fate == "below_threshold":
+        why = ("без confidence порог не применяется" if raw is None else
+               f"confidence {raw} не ниже порога {f['severity']}")
+        errors.append(f"{f['id']}: судьба below_threshold, но {why}")
+    return fate
+
+
 def resolve_findings(run, skeptic, errors):
     dedupe = {}
     for d in run.dec.get("dedupe", []):
@@ -1101,7 +1141,9 @@ def resolve_findings(run, skeptic, errors):
     sev_over = run.dec.get("severity", {})
     flags = run.dec.get("flags", {})
     out = []
-    for f in run.findings():
+    found = run.findings()
+    confidence = {f["id"]: f.get("confidence") for f in found}
+    for f in found:
         fid = f["id"]
         if fid in dedupe:
             continue
@@ -1124,10 +1166,18 @@ def resolve_findings(run, skeptic, errors):
         # Before the confidence threshold: a lowered grade would otherwise drop the row below its bar instead.
         if f.get("security") and authored in CH:
             f["severity"] = security_floor(f["severity"])
-        if run.mode in THRESHOLDS and f["skeptic"] == "UNVERIFIABLE" and f.get("confidence") is not None:
-            f["confidence"] = min(int(f["confidence"]), 60)
+        numbered = run.mode in THRESHOLDS and as_confidence(f.get("confidence")) is not None
+        if numbered:
+            # Two agents who report one defect must not lose it to the lower number of the copy that was kept.
+            copies = [as_confidence(confidence.get(m)) for m in f["merged_from"]]
+            f["confidence"] = max([as_confidence(f["confidence"])] + [c for c in copies if c is not None])
+            if f["skeptic"] == "UNVERIFIABLE":
+                f["confidence"] = min(f["confidence"], UNVERIFIABLE_CAP)
 
-        d = disp.get(fid)
+        d = apply_threshold(run.mode, f, disp.get(fid), errors)
+        # After the bar: the author's silence neither drops a finding nor rescues one, it only lowers the number shown.
+        if numbered and f.get("unconfirmed_by_author") and f["severity"] in CH:
+            f["confidence"] = min(f["confidence"], UNCONFIRMED_CAP)
         if d is None:
             errors.append(f"у кандидата {fid} нет судьбы")
         elif isinstance(d, list):
@@ -1142,10 +1192,6 @@ def resolve_findings(run, skeptic, errors):
         # A skeptic's own finding already came out of the adversarial pass; a second skeptic on it is not asked for.
         if d == "table" and f["severity"] in CH and f["skeptic"] is None and f["role"] != "skeptic":
             errors.append(f"{fid}: {f['severity']} в таблице без скептика")
-        # An unknown grade is already an error above; the threshold lookup must not turn it into a traceback.
-        if d == "table" and run.mode in THRESHOLDS and f.get("confidence") is not None and f["severity"] in SEVERITIES:
-            if int(f["confidence"]) < THRESHOLDS[run.mode][f["severity"]]:
-                errors.append(f"{fid}: confidence {f['confidence']} ниже порога {f['severity']}")
         out.append(f)
     for fid in disp:
         if not any(f["id"] == fid for f in out) and fid not in dedupe:
@@ -1240,7 +1286,7 @@ def sibling_lines(seam, sibling):
     return lines[:-1]
 
 
-def render_markdown(run, table, hyps, not_problem, errors_free_counts, records, sibling=()):
+def render_markdown(run, table, hyps, not_problem, errors_free_counts, records, sibling=(), cut=()):
     mode, dec, runrec = run.mode, run.dec, run.run
     prim = run.primary()
     L = []
@@ -1342,7 +1388,7 @@ def render_markdown(run, table, hyps, not_problem, errors_free_counts, records, 
             lines.append(f"| {r['n']} | {files} | {issue} | {cell(agent_label(r))} | {conf} | {r['severity']} | {cell(fix_text(r))} |")
     section(SEC_SUMMARY, lines)
 
-    section(SEC_COVERAGE, coverage_lines(run, records, hyps, table, not_problem, sibling))
+    section(SEC_COVERAGE, coverage_lines(run, records, hyps, table, not_problem, sibling, cut))
 
     counts = errors_free_counts
     # A plain hypothesis the skeptic refuted is in neither the table nor «Что здесь НЕ проблема».
@@ -1383,7 +1429,46 @@ def render_markdown(run, table, hyps, not_problem, errors_free_counts, records, 
     return "\n".join(L).rstrip() + "\n"
 
 
-def coverage_lines(run, records, hyps, table, not_problem, sibling=()):
+def short_claim(text, limit=80):
+    """The claim up to its first sentence end past the opening words, else cut at a word."""
+    s = " ".join(str(text or "").replace("**", "").split())
+    end = next((m.start() + 1 for m in re.finditer(r"[.!?](?=\s|$)", s) if m.start() >= limit // 2), len(s))
+    if end <= limit:
+        return s[:end].rstrip(".")
+    s = s[:limit].rsplit(" ", 1)[0]
+    if s.count("`") % 2:
+        s = s[:s.rindex("`")]
+    return s.rstrip(" ,;:—(") + "…"
+
+
+def cut_lines(cut):
+    """What the confidence table kept out of the report, one line per file, the most serious file first."""
+    def rank(f):
+        return (not f.get("security"), SEVERITIES.index(f["severity"]), -as_confidence(f["confidence"]), f["id"])
+
+    def grade(f):
+        return ("[security] " if f.get("security") else "") + f["severity"]
+
+    def item(f):
+        line = f" :{f['line']}" if f.get("line") else ""
+        skeptic = " (скептик: UNVERIFIABLE)" if f.get("skeptic") == "UNVERIFIABLE" else ""
+        label = "[security] " if f.get("security") else ""
+        return f"{label}**{f['severity']} {f['confidence']}**{line}{skeptic} — {short_claim(f.get('issue'))}"
+
+    files = {}
+    for f in sorted(cut, key=rank):
+        files.setdefault(f.get("file") or "", []).append(f)
+    lines = []
+    for name, group in files.items():
+        items = [item(f) for f in group[:CUT_SHOWN]]
+        rest = [grade(f) for f in group[CUT_SHOWN:]]
+        if rest:
+            items.append(f"ещё {len(rest)}: " + ", ".join(f"{g} {rest.count(g)}" for g in dict.fromkeys(rest)))
+        lines.append(f"  - {f'`{name}`' if name else 'без файла'}: " + " · ".join(items))
+    return lines
+
+
+def coverage_lines(run, records, hyps, table, not_problem, sibling=(), cut=()):
     L = []
     produced = {}
     for f in run.findings():
@@ -1420,6 +1505,9 @@ def coverage_lines(run, records, hyps, table, not_problem, sibling=()):
     if refuted_h:
         found.append("гипотезы " + ", ".join(str(h["id"]) for h in refuted_h))
     L.append("- **Нашли и опровергли:** " + ("; ".join(found) or "нет"))
+    if run.mode in THRESHOLDS:
+        L.append("- **Срезано порогом confidence:** " + (str(len(cut)) if cut else "нет"))
+        L += cut_lines(cut)
     L.append("- **Не запускались:** " + ("; ".join(skipped) or "нет"))
     L.append("- **Не покрыто:** " + ("; ".join(uncovered) or "нет"))
     unchecked = [h["id"] for h in hyps if h["verdict"] == "UNCHECKED"]
@@ -1498,7 +1586,8 @@ def cmd_render(a):
     errors += h_err
     findings = resolve_findings(run, skeptic, errors)
     table = [f for f in findings if f["disposition"] == "table"] + hyp_rows
-    for r in table:
+    cut = [f for f in findings if f["disposition"] == "below_threshold"]
+    for r in table + cut:
         if r.get("sites"):
             r["sites"] = [paths.site(s) for s in r["sites"]]
         if r.get("file"):
@@ -1523,7 +1612,7 @@ def cmd_render(a):
         fail(EXIT_CONTRACT, "счёт не сходится")
 
     sibling.sort(key=lambda r: (order.get(r["severity"], 9), str(r["id"])))
-    md = render_markdown(run, table, hyps, not_problem, counts, records, sibling)
+    md = render_markdown(run, table, hyps, not_problem, counts, records, sibling, cut)
     report = Path(run.run["report_path"])
     report.write_text(md, encoding="utf-8")
     record = dict(run.run, hypotheses=hyps, findings=findings + hyp_rows, roles=list(records.values()), counts=counts)
@@ -1634,7 +1723,11 @@ def cmd_envelope(a):
     except json.JSONDecodeError as e:
         fail(EXIT_INPUT, f"итоговый ответ агента не разбирается как JSON ({e}); верни конверт агенту")
     (target_dir / f"{a.name}.json").write_text(body + "\n", encoding="utf-8")
-    print(f"{a.name}: {envelope_summary(env)}")
+    # The session picks the skeptics' targets before render runs, so it learns here what the table will cut.
+    mode = load_json(run_dir_for(a.report) / "run.json", "run.json").get("mode")
+    cut = [str(f.get("id")) for f in env.get("findings") or [] if isinstance(f, dict)
+           and under_bar(mode, norm_severity(f.get("severity")), f.get("confidence"))]
+    print(f"{a.name}: {envelope_summary(env)}" + (f"; ниже порога confidence: {', '.join(cut)}" if cut else ""))
 
 
 # ---------------------------------------------------------------- main

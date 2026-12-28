@@ -27,7 +27,7 @@ If every candidate High/Critical finding is stable across all possible answers �
 
 Tool: `AskUserQuestion` (declared in both skills' `allowed-tools`; a run that cannot reach it is a broken skill, not a reason to skip the phase). Hard limits:
 
-- **Maximum 4 questions** per run. If more than 4 ambiguities surface — rank by impact on Critical/High findings and keep the top 4. The rest are decided by the model itself and flagged `unconfirmed-by-author` in `decisions.json`; in deep / final their confidence is also forced to ≤ 70.
+- **Maximum 4 questions** per run. If more than 4 ambiguities surface — rank by impact on Critical/High findings and keep the top 4. The rest are decided by the model itself and flagged `unconfirmed-by-author` in `decisions.json`, with the consequences of §If the user cancels AskUserQuestion.
 - **2–4 answer options** per question. All options must be meaningful and mutually exclusive. **Forbidden:** options like "use your judgement", "don't know", "you decide", "doesn't matter". If the model can't formulate 2+ concrete options, there was no real question.
 - The `question` text MUST name the dependent finding. Template: "<core ambiguity>. Affects: <candidate finding with file:line>."
 - `multiSelect: true` — only if the choice is genuinely not mutually exclusive. Default `false`.
@@ -46,7 +46,7 @@ Tool: `AskUserQuestion` (declared in both skills' `allowed-tools`; a run that ca
 
 ### If the user cancels AskUserQuestion
 
-If for any reason at least one of the asked questions has no answer (timeout, cancel) — proceed without the answer. Every dependent finding stays, whatever its severity, flagged `unconfirmed-by-author`: silence is not an answer, and `render` refuses that flag together with the fate `eliminated_by_author`. In deep / final, additionally force the confidence of dependent Critical/High findings below 70.
+If for any reason at least one of the asked questions has no answer (timeout, cancel) — proceed without the answer. Silence is not an answer: it neither drops a dependent finding nor rescues one, whatever its severity. The finding is flagged `unconfirmed-by-author` and then treated as if nobody had asked; `render` refuses that flag together with the fate `eliminated_by_author`. In deep / final the confidence bar reads the number the finding had without the flag — under it, the finding is cut and named like any other; at or above it, it stays, and `render` only lowers the number a Critical/High one shows (`UNCONFIRMED_CAP` in `scripts/review_run.py`).
 
 ## Adversarial verify pass (all modes)
 
@@ -56,7 +56,7 @@ independent reader told to knock it down.
 
 ### When it runs
 
-On **every surviving Critical and High** — in deep / final after the threshold filter, in quick
+On **every surviving Critical and High** — in deep / final those that clear their confidence bar, in quick
 after the self-refutation re-read — and on **every BROKEN verdict** of a hypothesis checker
 (`hypotheses.md`), whatever severity the checker gave it. Medium and Low findings never enter it
 and carry neither `[verified]` nor `[unverified]`: there the verification costs more than the
@@ -173,7 +173,7 @@ BROKEN hypothesis follows `hypotheses.md` §Verdict transitions; the table below
 | Verdict | Finding |
 |---|---|
 | CONFIRMED | stays; `[verified]` |
-| UNVERIFIABLE | quick: stays, `[unverified]`. deep / final: confidence capped at 60, which clears the Critical bar of both modes (≥50 / ≥60) and the High bar of neither (≥65 / ≥70) — **an UNVERIFIABLE High takes the fate `below_threshold`**, a surviving Critical gets `[unverified]` |
+| UNVERIFIABLE | quick: stays, `[unverified]`. deep / final: `render` caps the confidence (`UNVERIFIABLE_CAP` in `scripts/review_run.py`) at a number that clears the Critical bar of both modes and the High bar of neither — **so it cuts an UNVERIFIABLE High**, naming it in «Покрытие», and the session gives that finding no fate; a surviving Critical gets `[unverified]` |
 | REFUTED | fate `not_a_problem`: out of the table, into «Что здесь НЕ проблема» with the skeptic's evidence |
 | severity corrected | the skeptic's grade applies; the Sanity Check counts it — except that a security finding graded Critical/High by its author stays at least High ([ADR-009](../../../docs/adr/adr-009-security-row-floor-guards-the-human-stop.md)) |
 

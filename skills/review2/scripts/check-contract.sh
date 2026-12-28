@@ -244,6 +244,15 @@ have "$RUN"  'закрыто решением автора'       'review_run.py
 have "$ORCH" 'закрыто решением автора'       'orchestrate-plan: R2 names where a closed hypothesis goes'
 have "$REPORT" '## What stays out of «Сводная таблица»' 'out-of-table rule (canonical home, cited as a §)'
 have "$HYP"    '### Limits'                             'hypothesis ceilings (canonical home, cited as a §)'
+have "$RUN"    'THRESHOLDS = {'                         'confidence bars (canonical home)'
+have "$RUN"    'Срезано порогом confidence:'            'coverage names what the bars cut'
+for f in "$FULL" "$REPORT"; do
+  have "$f" '`THRESHOLDS`' "${f#"$ROOT"/}: points at the confidence bars"
+done
+have "$VERIFY" '`UNVERIFIABLE_CAP`'                     'verify.md: points at the cap of an UNVERIFIABLE'
+have "$VERIFY" '`UNCONFIRMED_CAP`'                      'verify.md: points at the cap of an unanswered question'
+lacks "$FULL"   '| >= '                                 'full: no second copy of the bars'
+lacks "$VERIFY" '(≥'                                    'verify.md: no second copy of the bars'
 have "$REPORT" 'Criticality levels (all modes'          'criticality levels (canonical home; checker and skeptic Grep it)'
 have "$HYP"    'Grep `^Criticality levels`'             'checker grades by the levels of report.md'
 have "$VERIFY" 'Grep `^Criticality levels`'             'skeptic grades by the levels of report.md'
