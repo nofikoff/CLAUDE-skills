@@ -23,7 +23,8 @@ DOMAINS = REFS / "domains"
 MODES_DIR = REFS / "modes"
 TEMPLATE = SKILL / "templates" / "screens.html"
 NOT_IMPLEMENTED = "Режим не реализован."
-TODAY = "2026-11-29"
+# The latest `checked` of the references: an earlier day would report a rechecked row as dated in the future.
+TODAY = "2026-12-29"
 
 
 def read(path):

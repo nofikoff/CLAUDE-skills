@@ -2,6 +2,7 @@
 
 Run: pytest ~/.claude/skills/mobile-app/tests -q
 """
+import datetime
 import os
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ from common import SCRIPTS, TODAY
 
 SCRIPT = SCRIPTS / "mobile_app_status.py"
 NO_RESULTS = "Результатов /mobile-app в проекте нет."
+TOMORROW = (datetime.date.fromisoformat(TODAY) + datetime.timedelta(days=1)).isoformat()
 FRESH = f"Устаревших фактов скилла нет на {TODAY}."
 COLUMNS = "| item | severity | owner | evidence | problem | action |\n|---|---|---|---|---|---|\n"
 
@@ -171,7 +173,7 @@ class FixtureProjectTest(Base):
     def test_header_violations_exclude_the_audit(self):
         cases = [
             ("platform", audit_md(platform="tablet"), "Platform — не android, ios или both"),
-            ("future", audit_md(date="2026-12-01"), "Date — позже сегодняшней даты"),
+            ("future", audit_md(date=TOMORROW), "Date — позже сегодняшней даты"),
             ("target", audit_md(target="other"), "Target — slug не совпадает с именем файла: other"),
             ("source", audit_md(source="figma"), "Source — не в формах draft, build, code"),
             ("checked", audit_md(checked=""), "Checked — пусто"),

@@ -34,14 +34,4 @@
 #### Context
 Правило «старая ошибка вне diff — не находка этого review» остаётся. Но поля для неё в ответе агента нет, поэтому серьёзное наблюдение теряется. Вариант: отдельный список с `file:line` в «Покрытии», вне таблицы и цикла исправлений.
 
-### F. «Профиль Google Payments» points at the notification requirement
-- **Next actor:** us
-- **Closes when:** event: шаг не ссылается на GP-RTDN — `! grep -q 'профиль Google Payments для подписок — .GP-RTDN.' skills/mobile-app/references/store.md`
-- **Affects:** skills/mobile-app/references/store.md
-- **Filed:** 2026-12-28
-- **Source:** E-15
-
-#### Context
-Строка GP-RTDN описывает уведомления через Cloud Pub/Sub, и режим `store` печатает её текст под заголовком о платёжном профиле. Нужна своя строка с источником Google о профиле платежей либо шаг без id.
-
 ## Closed

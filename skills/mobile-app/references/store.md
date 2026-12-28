@@ -13,6 +13,7 @@
 | GP-LARGE-SCREEN | При target 36 на экранах sw600dp+ фиксация ориентации и запрет изменения размера игнорируются; opt-out `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY` временный и пропадёт при target 37 | сборка | — | AND-16 | 2026-11-29 | 2027-05-29 |
 | GP-CLOSED-TEST | Личный аккаунт разработчика, созданный после 2023-11-13, перед production проходит closed test: не меньше 12 тестеров, подписанных 14 дней подряд; выход и повторная подписка запускают отсчёт заново | аккаунт | — | GP-CLOSED-TEST | 2026-11-29 | 2027-05-29 |
 | GP-DEV-VERIFY | Приложения Play регистрируются для Android developer verification «or risk global removal»; с 2026-09-30 защита действует для установок в Бразилии, Индонезии, Сингапуре и Таиланде, глобально — в 2027; 99 % приложений Play регистрирует автоматически | аккаунт | 2026-09-30 | AND-DEVVERIFY, GP-DEADLINES | 2026-11-29 | 2027-05-29 |
+| GP-PAYMENTS-PROFILE | Для продажи платных приложений и покупок внутри приложения нужен профиль в Google payments center; созданный из Play Console профиль привязывается к ней сам. Привязка одна и навсегда: чтобы сменить профиль, нужен новый аккаунт разработчика, новый регистрационный взнос и перенос приложений. Страну бизнеса потом не изменить, банковский счёт — в той же стране, адрес — физический, не PO box; страна должна быть в списке поддерживаемых для merchant | аккаунт | — | GP-PAYMENTS-LINK, GP-PAYMENTS-CREATE | 2026-12-29 | 2027-06-29 |
 | GP-PBL | Новые приложения и обновления используют Play Billing Library 8+ (PBL 7 — до 2026-11-01 по extension); PBL 8 действует до 2027-08-31, PBL 9 — до 2028-08-31. Последняя — 9.1.0 от 2026-06-18 | billing | 2026-08-31 | GP-PBL-DEPR, GP-PBL-NOTES | 2026-11-29 | 2027-05-29 |
 | GP-ACK | Покупка подтверждается (acknowledge) в течение трёх дней, иначе Google вернёт деньги | billing | — | GP-BILLING-INTEGRATE | 2026-11-29 | 2027-05-29 |
 | GP-RTDN | Real-time developer notifications приходят через Cloud Pub/Sub от `google-play-developer-notifications@system.gserviceaccount.com` и сообщают только смену статуса; полное состояние — `purchases.subscriptionsv2.get`; Play Developer API требует права «View financial data» | billing | — | GP-BILLING-READY | 2026-11-29 | 2027-05-29 |
@@ -53,7 +54,7 @@
 
 Порядок — порядок проверки перед первой отправкой. Каждый шаг называет строки таблицы выше и пункты [checklist.md](checklist.md).
 
-1. Аккаунт: тип аккаунта разработчика и, для личного, closed test — `GP-CLOSED-TEST`; developer verification — `GP-DEV-VERIFY`; профиль Google Payments для подписок — `GP-RTDN`.
+1. Аккаунт: тип аккаунта разработчика и, для личного, closed test — `GP-CLOSED-TEST`; developer verification — `GP-DEV-VERIFY`; профиль Google Payments для подписок — `GP-PAYMENTS-PROFILE`.
 2. Сборка: target API — `GP-TARGET-API`; AAB с проверкой 16 KB — `GP-16KB`; при target 37 — `GP-LOCAL-NETWORK`.
 3. Поведение Android 16: `GP-EDGE-TO-EDGE`, `GP-PREDICTIVE-BACK`, `GP-LARGE-SCREEN`; пункты layout.6, layout.7, navigation.13.
 4. Уведомления и будильники: `GP-EXACT-ALARM`; пункты permissions.2, permissions.4, permissions.6.

@@ -2,7 +2,7 @@
 
 Реестр источников [checklist.md](checklist.md), [patterns.md](patterns.md), [store.md](store.md), [stack.md](stack.md) и [domains/](domains/). Источник попадает сюда только прочитанным: `read` — дата чтения. `published` — дата публикации или последней правки, которую называет сам источник; `—` — источник её не называет, `≈` — дата выведена косвенно. `url` — адрес, а для документации, прочитанной через context7, — `context7 <library id>`.
 
-Все строки ниже прочитаны исследованием 2026-11-29: WebFetch, Playwright там, где WebFetch получал 403 или пустую страницу, context7, npm registry. Цитата, которую WebFetch вернул как дословную, внутри фразы посимвольно не сверена.
+Строки с `read` 2026-11-29 прочитаны исследованием: WebFetch, Playwright там, где WebFetch получал 403 или пустую страницу, context7, npm registry. Цитата, которую WebFetch вернул как дословную, внутри фразы посимвольно не сверена.
 
 ## Sources
 
@@ -124,6 +124,8 @@
 | GP-DEADLINES | Play Console Help | Policy deadlines (12253906) | — | https://support.google.com/googleplay/android-developer/answer/12253906 | 2026-11-29 |
 | GP-DELETION | Play Console Help | Account deletion requirements (13327111) | — | https://support.google.com/googleplay/android-developer/answer/13327111 | 2026-11-29 |
 | GP-FEES | Play Console Help | Service fees (112622) | — | https://support.google.com/googleplay/android-developer/answer/112622 | 2026-11-29 |
+| GP-PAYMENTS-CREATE | Play Console Help | Create a payments profile (7161426) | — | https://support.google.com/googleplay/android-developer/answer/7161426 | 2026-12-29 |
+| GP-PAYMENTS-LINK | Play Console Help | Link a Google Play developer account to your payments profile (3092739) | — | https://support.google.com/googleplay/android-developer/answer/3092739 | 2026-12-29 |
 | GP-PBL-DEPR | Android Developers | Play Billing Library deprecation FAQ | — | https://developer.android.com/google/play/billing/deprecation-faq | 2026-11-29 |
 | GP-PBL-NOTES | Android Developers | Play Billing Library release notes | — | https://developer.android.com/google/play/billing/release-notes | 2026-11-29 |
 | GP-SUBS | Play Console Help | Subscriptions policy (9900533) | — | https://support.google.com/googleplay/android-developer/answer/9900533 | 2026-11-29 |
