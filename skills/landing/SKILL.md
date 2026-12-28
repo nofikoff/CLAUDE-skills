@@ -37,5 +37,5 @@ allowed-tools: Bash(python3 ~/.claude/skills/landing/scripts/landing_status.py:*
 In every mode, implemented or a stub.
 
 1. One page per run. A batch request («проверь все страницы») is refused: the author names the page.
-2. Draft first, then the author's consent, then integration on a branch through the project's own gates and process. A human always publishes.
+2. Draft first, then the author's consent, then integration through the project's own gates and process. A human always publishes.
 3. Everything said to the author is in Russian.

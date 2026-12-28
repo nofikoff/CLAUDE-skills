@@ -1,4 +1,4 @@
-"""Structure of references/checklist.md, the only source of /landing audit items.
+"""Structure of references/checklist.md, the only source of /landing audit items, and of references/sources.md it cites.
 
 Run: python3 -m unittest discover -s ~/.claude/skills/landing/tests -v
 Field rules: the column list at the top of the checklist itself.
@@ -12,7 +12,8 @@ from test_landing_status import landing_status
 from test_skeleton import CONTRACT, SKILL, sections
 
 CHECKLIST = SKILL / "references" / "checklist.md"
-SECTIONS = ("Severity scale", "Device shift", "Action types", "Items", "Owner questions", "Sources")
+SOURCES = SKILL / "references" / "sources.md"
+SECTIONS = ("Severity scale", "Device shift", "Action types", "Items", "Owner questions")
 SOURCE_COLUMNS = ["id", "source", "url", "accessed", "year"]
 ITEM_COLUMNS = ["id", "check", "how", "severity", "data", "action", "viewport", "sources"]
 OWNER_COLUMNS = ["id", "question", "items"]
@@ -59,7 +60,7 @@ class ChecklistTest(unittest.TestCase):
     def setUp(self):
         self.text = CHECKLIST.read_text(encoding="utf-8")
         self.sections = sections(self.text)
-        self.sources = self.records(self.sections["Sources"], SOURCE_COLUMNS)
+        self.sources = self.records(sections(SOURCES.read_text(encoding="utf-8"))["Sources"], SOURCE_COLUMNS)
         self.year = {s["id"]: s["year"] for s in self.sources}
         self.blocks = block_sections(self.text)
         self.items = [item for _, body in self.blocks for item in self.records(body, ITEM_COLUMNS)]
@@ -84,6 +85,10 @@ class ChecklistTest(unittest.TestCase):
         for anchor in re.findall(r"\(contract\.md#([a-z-]+)\)", self.text):
             with self.subTest(anchor=anchor):
                 self.assertIn(anchor, anchors)
+
+    def test_the_bibliography_is_linked_and_not_loaded_with_the_checklist(self):
+        self.assertIn("(sources.md)", self.text.split("\n## ", 1)[0])
+        self.assertNotIn("https://cxl.com/", self.text)
 
     def test_sources_have_unique_ids_https_urls_dates_and_years(self):
         ids = [s["id"] for s in self.sources]

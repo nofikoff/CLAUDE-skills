@@ -318,9 +318,19 @@ class ContractShapeTest(unittest.TestCase):
         sources = re.findall(r"^\| `([a-z0-9-]+)` \|", section(self.contract, "Sources"), re.M)
         self.assertEqual(sources, ["page-browser", "ga4", "psi", "manual"])
 
+    def test_a_foreign_page_is_opened_only_from_a_link_and_only_to_read(self):
+        sources = section(self.contract, "Sources")
+        rule = next(l for l in sources.splitlines() if l.startswith("Чужие страницы."))
+        for needle in ("стоит на разбираемой странице", "social-proof.8", "Дальше по ссылкам оттуда он не идёт", "не входит в аккаунт",
+                       "не отправляет форму или сообщение", "не начинает запись или звонок", "не проверена, а не находка"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, rule)
+        self.assertIn("чужих страниц из [Sources](../contract.md#sources)", stub("audit"))
+
     def test_psi_and_ga4_rows_carry_the_key_rules_and_the_two_access_paths(self):
         rows = {r[0]: r[1] for r in table_cells(section(self.contract, "Sources"))}
-        for needle in ("`$CLAUDE_PSI_KEY_FILE`", "`~/.claude/.psi-key`", "заголовк", "не попадает в сохранённый ответ"):
+        for needle in ("`$CLAUDE_PSI_KEY_FILE`", "`~/.claude/.psi-key`", "заголовк", "не попадает в сохранённый ответ",
+                       "chmod 600", "`X-goog-api-key`", "429"):
             with self.subTest(source="psi", needle=needle):
                 self.assertIn(needle, rows["psi"])
         for needle in ("`analytics-mcp`", "Playwright", "агрегат", "не сохраняются"):
