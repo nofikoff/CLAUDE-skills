@@ -575,7 +575,7 @@ class ImageCheckTest(CheckBase):
                 self.assertEqual(self.run_check(text, rows=[fx.image_row(file=src)]), [(line_of(text, "<img"), "images", NO_FILE)])
 
     def test_a_relative_address_is_looked_up_from_the_content_directory_the_draft_moves_to(self):
-        # nx-p writes ../../assets/x.png for src/assets/x.png from src/content/articles/: the draft moves there by copy
+        # nx-p writes ../../assets/x.png for src/assets/x.png from src/content/articles/: the draft moves there
         src, content = "../../assets/x.png", "src/content/articles"
         fx.write(self.root, "src/assets/x.png", fx.png())
         body, front = self.draft(f'<img src="{src}" alt="Меню LG">'), self.screens((src, "Меню LG"))

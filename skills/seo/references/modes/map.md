@@ -3,14 +3,14 @@
 Карта базы знаний практика: какие страницы строить по ядру, как они вложены друг в друга и связаны со страницами услуг и эксперта, и что из плана уже стоит на сайте.
 
 - **Inputs:** `CLAUDE.md` и ADR проекта · `docs/seo/domain.md` · `docs/seo/core.csv` · источник `site-crawl`
-- **Outputs:** `docs/seo/map.md` · `docs/_local/seo/site/YYYY-MM-DD-links.csv`
+- **Outputs:** `docs/seo/map.md` · `docs/_local/seo/site/YYYY-MM-DD-links.csv`, `docs/_local/seo/site/YYYY-MM-DD-pages.csv`
 - **Contract:** [Map file](../contract.md#map-file) · [Sources](../contract.md#sources) · [Source contract](../contract.md#source-contract) · [Precedence](../contract.md#precedence) · [Project map](../contract.md#project-map) · [Language](../contract.md#language) · [Layout](../contract.md#layout)
 
 ## Procedure
 
 `/seo map [base-url]`. The file's schema and graph rules are [Map file](../contract.md#map-file); this procedure does not restate them. Why practice comes only from the expert's interview: ADR-015 of `~/.claude`.
 
-**Boundaries.** Network only through `site_crawl.py`, which stays on the site's own hosts. Before the author's «да» the only write is the graph snapshot.
+**Boundaries.** Network only through `site_crawl.py`, which stays on the site's own hosts. Before the author's «да» the only writes are the two files of the crawl.
 
 1. **Precedence.** Read the project's `CLAUDE.md`, then its ADRs per [Precedence](../contract.md#precedence), selected by the paths of the site's pages, templates and routes. A project decision about sections, URLs or markup wins over this procedure — name the divergence in the answer.
 2. **Chain.** Run `python3 ~/.claude/skills/seo/scripts/seo_status.py --next`. If its output line names `domain` or `core`, pass that line to the author and stop: no crawl, no draft.

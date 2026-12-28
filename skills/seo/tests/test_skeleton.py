@@ -4,10 +4,15 @@ Run: python3 -m unittest discover -s ~/.claude/skills/seo/tests -v
 """
 import ast
 import re
+import sys
 import unittest
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL / "scripts"))
+
+import catalog  # noqa: E402
+
 LANDING = SKILL.parent / "landing"
 SKILL_MD = SKILL / "SKILL.md"
 CONTRACT = SKILL / "references" / "contract.md"
@@ -119,6 +124,17 @@ class EntryPointTest(unittest.TestCase):
         rule = next(l for l in section(self.text, "Hard rules").splitlines() if l.startswith("2."))
         self.assertIn("references/sources.md", rule)
         self.assertIn("checked in this session", rule)
+        # A stored claim of the same article is not checked twice; a new or changed one is (author, 2026-12-28).
+        self.assertIn("stored in its brief with a `checked` date counts as checked", rule)
+        self.assertIn("added or changed now is checked now", rule)
+
+    def test_the_mode_table_and_the_audit_mode_name_every_group_of_the_catalog(self):
+        row = next(l for l in self.text.splitlines() if l.startswith("| `audit` |"))
+        intro = stub("audit").split("- **Inputs:**", 1)[0]
+        for group in catalog.GROUPS:
+            with self.subTest(group=group):
+                self.assertIn(f"`{group}`", row)
+                self.assertIn(f"`{group}`", intro)
 
     def test_bans_shared_by_the_modes_are_hard_rules(self):
         # Stated once here instead of in every mode; the modes keep only their allowed channels in **Boundaries**.
@@ -176,6 +192,7 @@ class StubTest(unittest.TestCase):
         # Each needle is a safety condition of editing another project's code; a rewrite that drops one fails here.
         step = stub("audit").split("9. **Fix.**", 1)[1].split("\n10.", 1)[0]
         for needle in ("git status --porcelain", "no stash", "never as a batch", "ask «да» for this finding",
+                       "the edit on the branch checked out", "created only on the author's «да»",
                        "one project branch per audit run", "process of the project's `CLAUDE.md` wins",
                        "the project's own checks", "revert this finding's edit, no commit", "leaves out the files this run wrote",
                        "through `/commit`",
@@ -197,6 +214,24 @@ class StubTest(unittest.TestCase):
         self.assertLess(text.index("seo_article.py scan"), text.index("git mv"))
         # The scan reads the staged diff and the message, so it runs before /commit, never inside it.
         self.assertLess(text.index("git diff --cached --name-only"), text.index("Then `/commit` with exactly those files"))
+
+    def test_article_boundaries_name_every_channel_its_steps_use(self):
+        # Hard rule 11 reads Boundaries as the full list, so a channel only a step names is a banned one.
+        boundaries = next(l for l in stub("article").splitlines() if l.startswith("**Boundaries.** "))
+        for channel in ("browser_tabs", "browser_run_code_unsafe", "WebFetch", "`curl`", "WebSearch", "site_crawl.py",
+                        "project's browser tool"):
+            with self.subTest(channel=channel):
+                self.assertIn(channel, boundaries)
+
+    def test_article_checks_the_written_draft_with_the_flags_of_the_draft_check(self):
+        # Without --against a relative image address is a finding, so a bare check fails a draft the author approved.
+        step = stub("article").split("\n11. ", 1)[1].split("\n12. ", 1)[0]
+        self.assertIn("`check-draft <page>` with the same flags as in step 10", step)
+
+    def test_map_names_both_files_of_the_crawl(self):
+        outputs = next(l for l in stub("map").splitlines() if l.startswith("- **Outputs:**"))
+        for name in ("YYYY-MM-DD-links.csv", "YYYY-MM-DD-pages.csv"):
+            self.assertIn(name, outputs)
 
     def test_article_asks_before_every_write_that_the_author_decides(self):
         # Three «да» in the order of the work: the brief, the draft, the transfer.

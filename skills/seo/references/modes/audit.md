@@ -1,9 +1,9 @@
 # Mode: audit
 
-Аудит сайта по группе правил каталога: замер по снимкам, важность по силе доказательства, обоснование источником, конкретное действие и правка после «да». Первая группа — `internal-links`, внутренняя перелинковка.
+Аудит сайта по группе правил каталога: замер по снимкам, важность по силе доказательства, обоснование источником, конкретное действие и правка после «да». Группы — `internal-links` (внутренняя перелинковка) и `link-preview` (картинка превью ссылки).
 
 - **Inputs:** `CLAUDE.md` и ADR проекта · `docs/seo/domain.md` · `docs/seo/core.csv`, `docs/seo/map.md`, если есть · источники `site-crawl`, `gsc` · [`../checklist.md`](../checklist.md), [`../sources.md`](../sources.md)
-- **Outputs:** `docs/seo/audits/YYYY-MM-DD-<group>.md` · `docs/_local/seo/site/YYYY-MM-DD-links.csv`, `docs/_local/seo/site/YYYY-MM-DD-pages.csv`, `docs/_local/seo/gsc/YYYY-MM-DD-<site>.csv` · after a «да» on a fix — a project branch with one commit per finding
+- **Outputs:** `docs/seo/audits/YYYY-MM-DD-<group>.md` · `docs/_local/seo/site/YYYY-MM-DD-links.csv`, `docs/_local/seo/site/YYYY-MM-DD-pages.csv`, `docs/_local/seo/gsc/YYYY-MM-DD-<site>.csv` · after a «да» on a fix — one commit per finding in the project, on the branch step 9 names
 - **Contract:** [Audit file](../contract.md#audit-file) · [Layout](../contract.md#layout) · [Sources](../contract.md#sources) · [Source contract](../contract.md#source-contract) · [Number provenance](../contract.md#number-provenance) · [Precedence](../contract.md#precedence) · [Project map](../contract.md#project-map) · [Language](../contract.md#language)
 
 ## Procedure
@@ -27,7 +27,7 @@
 8. **Write.** Pipe `[{"key", "action_type", "action"}, …]` — one entry per finding key of step 5 — to `seo_audit.py render --group <group> --actions - [--no-gsc]`. Exit 1 → fix the actions it names and run again. On the first write into `docs/seo/`, apply [Project map](../contract.md#project-map).
 9. **Fix.** One finding at a time, never as a batch:
    - before the first fix run `git status --porcelain` in the project; changes in files other than the ones this run wrote (the audit file, the [Project map](../contract.md#project-map) line in `CLAUDE.md`) → list them and stop this step, no stash;
-   - `code` → show the exact edit and ask «да» for this finding. On «да»: one project branch per audit run (the branch and commit process of the project's `CLAUDE.md` wins), the edit, the project's own checks named in its `CLAUDE.md`, then a commit through `/commit` of this finding's edit alone — it leaves out the files this run wrote, which stay uncommitted; then set the finding's status to `applied <today>` in the audit file. A check fails → revert this finding's edit, no commit, status stays `open`, name the check that failed;
+   - `code` → show the exact edit and ask «да» for this finding. On «да»: the edit on the branch checked out, or, where the project's process asks for a separate one, on one project branch per audit run, created only on the author's «да» to a single question before the first fix, because a branch is the author's call (`~/.claude/CLAUDE.md` §Git Branches; for the rest the branch and commit process of the project's `CLAUDE.md` wins), the project's own checks named in its `CLAUDE.md`, then a commit through `/commit` of this finding's edit alone — it leaves out the files this run wrote, which stay uncommitted; then set the finding's status to `applied <today>` in the audit file. A check fails → revert this finding's edit, no commit, status stays `open`, name the check that failed;
    - «нет» → status `rejected: <the reason given>`, or `rejected: без причины`;
    - `content` → a draft paragraph in the page's language where the only new things are the link and its anchor — no claim «из практики» (ADR-015 of `~/.claude`); the page's text is not edited;
    - `external` → an instruction for the webmaster; nothing outside the repository is touched;

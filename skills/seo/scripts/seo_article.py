@@ -4,7 +4,7 @@
 Rules: ../references/contract.md §Brief file and §Draft file, ../references/article-form.md; the output formats are pinned by
 ../tests/test_seo_article.py. Touches no network and writes no file: a text to check is read from the project or
 from stdin, and every working copy of the repository is searched for the files of a page. An image address that starts
-with a dot (`../../assets/x.png`) is looked up from the --against directory, where the draft moves by copy.
+with a dot (`../../assets/x.png`) is looked up from the --against directory, where the draft moves.
 
 Usage: seo_article.py next <page> [--lang LANG] [--root DIR] [--today YYYY-MM-DD]
        seo_article.py check-brief <page> [FILE | -] [--lang LANG] [--root DIR] [--today YYYY-MM-DD]

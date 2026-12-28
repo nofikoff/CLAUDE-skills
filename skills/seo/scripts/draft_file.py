@@ -1,7 +1,7 @@
 """draft_file — the one reader and checker of an article draft, docs/seo/drafts/<slug>.md.
 
 A draft is a file in the content format of the project (frontmatter and a Markdown body with HTML blocks), so that
-moving it into the project is a copy. What the skill asks of the parts: ../references/article-form.md; where the
+moving it into the project is a `git mv`. What the skill asks of the parts: ../references/article-form.md; where the
 file lives: ../references/contract.md §Layout; the rules of the check: §Draft file, and what they read from the
 brief: §Brief file. A finding is (line, field, reason); line 0 is the whole file. The module prints and writes
 nothing, and imports neither seo_status nor a CLI script.
@@ -641,7 +641,7 @@ def _is_relative(path: str) -> bool:
 
 def _image_path(src: str, root: Path, static: str, content: Optional[str] = None) -> Optional[Path]:
     """The file an address stands for: from the project root, for a site-absolute address also from `static`, and for one
-    that starts with a dot also from `content`, the directory the draft moves to by copy: an address of the project's
+    that starts with a dot also from `content`, the directory the draft moves to: an address of the project's
     format such as `../../assets/x.png` points at a file from there only.
 
     An address with a scheme is not a file of the project, and no path leaves the project root.
