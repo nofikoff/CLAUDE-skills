@@ -44,7 +44,7 @@ Mark each task `in_progress` when you start it, `completed` immediately when don
 
 When processing a bundle:
 
-1. **Explore the codebase ONCE at the start.** Read the plan file, plus the shared files that the entire bundle touches (the steps' `declared allowed_paths` tell you what region you'll work in). Build a mental model of the area's existing patterns, conventions, type signatures.
+1. **Explore the codebase ONCE at the start.** Read the plan file, plus the shared files that the entire bundle touches (the steps' `declared allowed_paths` tell you what region you'll work in). Build a mental model of the area's existing patterns, conventions, type signatures. A step citing `data-model.md` (`Entity.field`) → read that file in the plan's directory: the citation replaces the field's constraints, which the step no longer quotes.
 2. **Process steps in document order.** Do step 1 to completion (TDD → gates → commit), THEN move to step 2. Don't interleave.
 3. **Reuse context.** When step 2 references files or types that step 1 already established, use that knowledge — don't re-Read every file from scratch.
 4. **One commit per step.** Stage explicit files (`git add <files>`), one `git commit` per §Commit format, `[plan: <step_id>]` ending its subject.

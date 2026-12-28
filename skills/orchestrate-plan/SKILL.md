@@ -388,7 +388,9 @@ that step's verdict.
 Write each reason in Russian; identifiers, paths and technical terms stay in
 latin script.
 
-Read the actual repo files if the diff alone is ambiguous. Return ONLY:
+Read the actual repo files if the diff alone is ambiguous. A step citing
+`data-model.md` (`Entity.field`) → read it in <directory of plan_path>: the
+constraints there are part of the step's specification. Return ONLY:
 ```json
 {"steps": [{"step_id": "...", "verdict": "IMPLEMENTS" | "DEVIATES", "reason": "..."}]}
 ```
