@@ -3,7 +3,7 @@
 Разбор одной страницы по checklist на 390 и 1440 и по GA4: находки с блоком, основанием, важностью, типом действия и владельцем.
 
 - **Inputs:** страница проекта на production и её исходники · пункты [checklist.md](../checklist.md) · прошлый `docs/landing/audits/<page>.md` этой страницы, если он есть · источники `page-browser`, `ga4`, `psi`, `manual`
-- **Outputs:** `docs/landing/audits/<page>.md` · `docs/_local/landing/shots/YYYY-MM-DD-<page>-<lang>-<viewport>.png` · `docs/_local/landing/ga4/YYYY-MM-DD-<page>.csv` · `docs/_local/landing/psi/YYYY-MM-DD-<page>-<lang>-<strategy>.json`
+- **Outputs:** `docs/landing/audits/<page>.md` · `docs/_local/landing/shots/YYYY-MM-DD-<page>-<lang>-<viewport>-fold.png` · `docs/_local/landing/shots/YYYY-MM-DD-<page>-<lang>-<viewport>.png` · `docs/_local/landing/ga4/YYYY-MM-DD-<page>.csv` · `docs/_local/landing/psi/YYYY-MM-DD-<page>-<lang>-<strategy>.json`
 - **Contract:** [Layout](../contract.md#layout) · [Blocks](../contract.md#blocks) · [Audit file](../contract.md#audit-file) · [Boundary](../contract.md#boundary) · [Sources](../contract.md#sources) · [Precedence and numbers](../contract.md#precedence-and-numbers) · [Language](../contract.md#language)
 
 ## Procedure
@@ -21,7 +21,7 @@
 
 ### Snapshots and sources
 
-7. **Снимки — до оценки пунктов.** Каждая версия снимается на 390 и на 1440: окно, вся страница и имя файла — по [Layout](../contract.md#layout). Снимок пиши сразу по пути контракта именем файла в `browser_take_screenshot`: на него ссылаются `## Scope` и `evidence` аудита, поэтому он лежит там, а не в `.playwright-mcp/`; если сервер Playwright пишет только в свой каталог вывода, скопируй снимок оттуда по этому пути. До снимка проверь адрес после перенаправлений: хост тот же без учёта `www.`, переход `http` → `https` допустим, ответ 200.
+7. **Снимки — до оценки пунктов.** Каждая версия снимается на 390 и на 1440, и на каждой ширине дважды: первый экран, затем вся страница; окно и имена файлов — по [Layout](../contract.md#layout). На каждой ширине страница загружается заново, а первый экран снимается до прокрутки и до снимков секций, и параллельно с ним не идёт ни один вызов браузера: снимок секции оставляет страницу прокрученной, и вместо первого экрана в файл попадает середина страницы. Снимок отдельной секции — рабочий, пишется в `.playwright-mcp/`, и `evidence` на него не ссылается. Снимок пиши сразу по пути контракта именем файла в `browser_take_screenshot`: на него ссылаются `## Scope` и `evidence` аудита, поэтому оба снимка ширины лежат там, а не в `.playwright-mcp/`; если сервер Playwright пишет только в свой каталог вывода, скопируй снимок оттуда по этому пути. До снимка проверь адрес после перенаправлений: хост тот же без учёта `www.`, переход `http` → `https` допустим, ответ 200.
    - Чужой хост или не 200 — версия выпадает и названа в `## Scope` и в ответе.
    - Не открылась ни одна версия или браузер недоступен — стоп без аудита; ответ называет, что нужно от автора.
    - Playwright отказал посреди прогона — аудит не пишется; ответ называет уже снятые снимки и шаг, на котором прогон остановился.

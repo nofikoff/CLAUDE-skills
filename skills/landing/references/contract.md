@@ -16,6 +16,7 @@ docs/landing/drafts/<page>-<block>.md
 Сырые материалы, вне git (`docs/_local/` исключён из git проекта):
 
 ```text
+docs/_local/landing/shots/YYYY-MM-DD-<page>-<lang>-<viewport>-fold.png
 docs/_local/landing/shots/YYYY-MM-DD-<page>-<lang>-<viewport>.png
 docs/_local/landing/ga4/YYYY-MM-DD-<page>.csv
 docs/_local/landing/psi/YYYY-MM-DD-<page>-<lang>-<strategy>.json
@@ -23,8 +24,9 @@ docs/_local/landing/psi/YYYY-MM-DD-<page>-<lang>-<strategy>.json
 
 - `<page>`, `<block>` — `[a-z0-9]+(-[a-z0-9]+)*`, латиница. `<block>` — slug текстового блока из [Blocks](#blocks).
 - В имени черновика блок — самый длинный текстовый блок, которым оканчивается имя, а не первый дефис: `<page>` может содержать дефисы и сам оканчиваться на slug блока.
-- `<lang>` — `[a-z]{2}`, язык версии страницы. Страница с несколькими языками получает снимок и ответ PageSpeed Insights на каждый.
-- `<viewport>` — ширина экрана в пикселях: `390` (окно 390×844) или `1440` (окно 1440×900). Снимок — вся страница; первый экран — верхние 844 или 900 пикселей снимка.
+- `<lang>` — `[a-z]{2}`, язык версии страницы. Страница с несколькими языками получает снимки и ответ PageSpeed Insights на каждый.
+- `<viewport>` — ширина экрана в пикселях: `390` (окно 390×844) или `1440` (окно 1440×900).
+- Снимков на каждую пару языка и ширины два, оба с `scale` `css`. `-fold` — окно без прокрутки, то есть первый экран. Без `-fold` — вся страница: она показывает то, что ниже, и `y`. Одного снимка всей страницы мало, потому что высокий снимок доходит до модели уменьшенным: 2026-12-29 страница 390×8786 пришла как 89×2000, и телефон и цена прочитаны с неё с ошибкой, а снимок окна пришёл без уменьшения. Старый аудит с одним снимком на ширину остаётся действительным: статус снимки не читает.
 - `<strategy>` — `mobile` или `desktop`, стратегия PageSpeed Insights.
 - Дата в имени материала — локальная дата машины автора в момент начала сбора.
 - Порог устаревания аудита — константа `AUDIT_MAX_AGE_DAYS` в `scripts/landing_status.py`.
@@ -79,7 +81,7 @@ docs/_local/landing/psi/YYYY-MM-DD-<page>-<lang>-<strategy>.json
 
 ## Scope
 - uk: https://example.com/service-a · ru: https://example.com/ru/service-a
-- Снимки: `docs/_local/landing/shots/2026-10-12-service-a-price-{uk,ru}-{390,1440}.png`
+- Снимки: `docs/_local/landing/shots/2026-10-12-service-a-price-{uk,ru}-{390,1440}{-fold,}.png`
 - GA4: 2026-09-14 … 2026-10-11, доступ analytics-mcp, 412 сессий; mobile 74 % — сдвиг 390 +1, 1440 −1
 - PSI: mobile и desktop 2026-10-12, полевые данные есть
 
@@ -132,7 +134,7 @@ docs/_local/landing/psi/YYYY-MM-DD-<page>-<lang>-<strategy>.json
 
 | Форма `evidence` | Что называет |
 |---|---|
-| `shot <lang>-<viewport> y=<px>` | снимок и вертикальную координату верхнего края места, в пикселях от верха страницы |
+| `shot <lang>-<viewport> y=<px>` | снимок и вертикальную координату верхнего края места, в пикселях от верха страницы; форма одна для снимка окна и снимка всей страницы: верх у них общий |
 | `DOM <css-selector>` | элемент страницы; цитата его текста — `DOM <css-selector> «<цитата>»` |
 | `console <level>: «<цитата>»` | запись консоли |
 | `network <METHOD> <host><path> <status>` | запрос без query string |

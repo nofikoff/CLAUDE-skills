@@ -276,6 +276,7 @@ class ContractShapeTest(unittest.TestCase):
     def test_layout_names_both_stores_and_the_age_threshold_without_a_number(self):
         layout = section(self.contract, "Layout")
         for path in ("docs/landing/audits/<page>.md", "docs/landing/drafts/<page>-<block>.md",
+                     "docs/_local/landing/shots/YYYY-MM-DD-<page>-<lang>-<viewport>-fold.png",
                      "docs/_local/landing/shots/YYYY-MM-DD-<page>-<lang>-<viewport>.png",
                      "docs/_local/landing/ga4/YYYY-MM-DD-<page>.csv",
                      "docs/_local/landing/psi/YYYY-MM-DD-<page>-<lang>-<strategy>.json"):

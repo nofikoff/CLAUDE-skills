@@ -4,16 +4,6 @@
 
 ## Open
 
-### A. The full-page landing shot is scaled down before the model sees it
-- **Next actor:** us
-- **Closes when:** event: первый экран снимается отдельным файлом — `! grep -q 'первый экран — верхние 844' skills/landing/references/contract.md`
-- **Affects:** skills/landing/references/contract.md · skills/landing/references/modes/audit.md
-- **Filed:** 2026-12-28
-- **Source:** E-20
-
-#### Context
-Контракт берёт первый экран с верхних 844 пикселей снимка всей страницы. Read уменьшает высокий снимок: 2026-12-28 страница 1200 × 6229 дошла до модели как 496 × 2576. У лендинга шириной 390 и длиной 8000 потеря ещё больше, а по первому экрану судят first-screen.1, first-screen.2 и mobile-layout.6. Нужен второй снимок размером с окно и имя файла для него в §Layout.
-
 ### B. Plan parsing and bundle packing are run by the model by hand
 - **Next actor:** us
 - **Closes when:** event: у `run_state.py` есть команда упаковки — `grep -qE "add_parser\(['\"]pack['\"]" skills/orchestrate-plan/scripts/run_state.py`

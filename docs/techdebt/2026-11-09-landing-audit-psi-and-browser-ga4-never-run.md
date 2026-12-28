@@ -15,7 +15,7 @@
 
 Положить ключ в `~/.claude/.psi-key` (chmod 600). В сессии из checkout сайта example.com с входом Google автора в Playwright запустить
 `/landing audit home uk=https://www.example.com/ ru=https://www.example.com/ru/ en=https://www.example.com/en/`.
-Главной нет в `docs/seo/map.md`, поэтому версии задаются явно. Ожидается 6 снимков, выгрузка `ga4/<date>-home.csv` с `access` = `browser`, ответы PSI mobile/desktop и `docs/landing/audits/home.md`. Найденные расхождения процедуры исправить в `modes/audit.md` или `checklist.md` и прогнать оба набора тестов на `python3` и `/usr/bin/python3`. Аудит в репо example.com не коммитится без решения автора.
+Главной нет в `docs/seo/map.md`, поэтому версии задаются явно. Ожидается 12 снимков (три языка, две ширины, окно и вся страница), выгрузка `ga4/<date>-home.csv` с `access` = `browser`, ответы PSI mobile/desktop и `docs/landing/audits/home.md`. Найденные расхождения процедуры исправить в `modes/audit.md` или `checklist.md` и прогнать оба набора тестов на `python3` и `/usr/bin/python3`. Аудит в репо example.com не коммитится без решения автора.
 
 ## Definition of Done
 

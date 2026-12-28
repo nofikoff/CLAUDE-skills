@@ -166,6 +166,15 @@ class ChecklistTest(unittest.TestCase):
                 with self.subTest(item=item["id"]):
                     self.assertIn("GA4: ", item["how"])
 
+    def test_items_about_the_first_screen_read_the_window_shot(self):
+        # A full-page shot reaches the model scaled down, so the first screen is judged on its own file.
+        judged = [i for i in self.items if re.search(r"`(?:390|1440)`", i["how"])
+                  and (i["id"].startswith("first-screen.") or re.search(r"[Пп]ерв\w+ экран", i["check"]))]
+        self.assertGreater(len(judged), 5)
+        for item in judged:
+            with self.subTest(item=item["id"]):
+                self.assertIn("(первый экран)", item["how"])
+
     def test_owner_questions_name_existing_items_and_cover_every_owner_item(self):
         ids = [q["id"] for q in self.owner]
         self.assertEqual(ids, [f"owner.{n}" for n in range(1, len(ids) + 1)])
