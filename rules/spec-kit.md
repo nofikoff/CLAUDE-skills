@@ -44,6 +44,6 @@ Three skills taken as plain files; provenance, local deltas and the re-sync diff
 
 - `brainstorming` — the gate before `/speckit-specify`, and the only place where "no package" is an explicit, approved answer rather than a default nobody noticed. Classifies **spike / bounded / architectural**, ends every path at an approval, and ends the architectural path by handing the agreed design to `/speckit-specify`. It never writes the design doc itself — upstream does, and replacing that half is the whole reason this copy diverges. It does not replace `/speckit-clarify`: brainstorming decides the shape before a document exists, clarify hunts ambiguity inside one that does.
 - `systematic-debugging` — root cause before any fix, four phases, and a third failed fix stops the session and reopens the design instead of buying a fourth. Orthogonal to the pipeline: it fires on a symptom, from any state, including mid-implementation.
-- `verification-before-completion` — no completion claim without evidence from a command run in this message; where it attaches is its Local wiring.
+- `verification-before-completion` — no completion claim without evidence from a command run after the last change that can affect it; where it attaches is its Local wiring.
 
 None of the three leaves a trace in a `specs/NNN-*` package, so `/speckit-gates` cannot report them. That is why the classification is said out loud: it is the only record that it happened.
