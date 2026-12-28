@@ -19,7 +19,7 @@ The author runs this tired, at the end of the work. So it runs start to finish w
 
 The script reads this session's transcript, subagents included. It lists every file written through Edit/Write/NotebookEdit, grouped by repository, with its `git status` and the commits since the session started. Use it as the inventory: `git status` cannot tell this session's changes from those of parallel sessions in the same checkout. A file written through Bash is invisible to it, and `~/.claude/rules/tool-discipline.md` is why that should not happen. Also take the session-start `gitStatus` snapshot from this conversation's context. A file that was already dirty in that snapshot is **mixed** (step 6).
 
-No files written, nothing learned → skip to step 8 with a two-line report.
+No files written, nothing learned → skip to step 7, then a two-line report (step 8).
 
 ## 2. Findings → local project memory
 
@@ -56,7 +56,7 @@ Only drift caused by this session's work. No unrelated doc refactoring, and `~/.
 
 When the work was driven by a document, closing it is part of this step:
 
-- **A plan in `docs/plans/`** → `/plan <PATH> commit`. It writes the Progress Log and commits through `/commit`, which covers step 6 for that repo.
+- **A plan in `docs/plans/`** → `/plan <PATH> commit`. It writes the Progress Log and commits a dirty tree through `/commit`, which covers step 6 for that repo. So when this session changed code, run step 5 before it, and name to `/commit` the files that stay out: a red intention and what step 6 excludes.
 - **A Spec Kit package** (pinned via `/speckit-use`, or named in the conversation) → `tasks.md` checkboxes match what was built. A finished package → name `/speckit-retire NNN` in the report; do not run it.
 - **A techdebt entry** → update or close it.
 
