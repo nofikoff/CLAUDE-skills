@@ -155,11 +155,13 @@ section does not name:
    skill carries it (§ADR contract below). It **outranks** whatever the repo's CLAUDE.md says about
    ADRs: different rules in neighbouring repos mean an agent switching between them applies the
    wrong one, and review catches it as a batch of Criticals. If it diverges, rewrite the CLAUDE.md
-   rule to canon and drop in `adr-template.md` from `~/.claude/skills/docs-for-agents/templates/`,
-   rather than bending the pass to the local edition. Show this edit to the user as its own report
-   line: it changes the repo's constitution. Existing ADRs are migrated by the rules in §ADR
-   contract, not rewritten. A repo rule that freezes merged ADRs outright does not yet allow the
-   fourth addition (`Affects`); say so in the same report line — lifting it takes a local ADR.
+   rule to canon rather than bending the pass to the local edition. `adr-template.md` missing → copy it
+   from `~/.claude/skills/docs-for-agents/templates/`; present but different → reconcile the two with
+   the user, never overwrite: a repo ahead of the canon has grammar its own contract test parses. Show
+   the contract edit to the user as its own report line: it changes the repo's constitution. Existing
+   ADRs are migrated by the rules in §ADR contract, not rewritten. A repo rule that freezes merged ADRs
+   outright does not yet allow the fourth addition (`Affects`); say so in the same report line —
+   lifting it takes a local ADR.
 
    The other CLAUDE.md sections — stack, layers, tests — belong to the repo, and the skill leaves
    them alone. Only the documentation contract is imposed: ADR, directory skeleton, pointer map.
@@ -519,7 +521,8 @@ Beyond what §Work order already requires:
       printed the map heading, and it is the right map.
 - [ ] Every map entry is a trigger line, not a summary of the document.
 - [ ] The ADR contract in CLAUDE.md matches §ADR contract, and the repo's `adr-template.md` is the
-      one in `templates/`. Revocation is a `Supersedes:` / `Superseded by:` pair, never a status.
+      one in `templates/`, or the report lists what the repo's own edition adds to it. Revocation is a
+      `Supersedes:` / `Superseded by:` pair, never a status.
 - [ ] No merged ADR was edited in its body: a corrected fact is a `> Correction` line, a changed
       decision is a new ADR.
 - [ ] Every ADR not fully superseded carries a `- **Rejected: <phrase>.**` line, and ADR headings
