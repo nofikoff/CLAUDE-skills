@@ -218,6 +218,7 @@
     "code-review@claude-plugins-official": false,
     "expo@claude-plugins-official": true
   },
+  "disableClaudeAiConnectors": true,
   "language": "Russian",
   "effortLevel": "xhigh",
   "modelSettings": {
