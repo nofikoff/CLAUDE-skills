@@ -122,7 +122,7 @@ A cover letter the author hands to the colleague who will review the MR. It answ
 
 Russian, informal: the author explains the work to a colleague at the next desk and addresses the reviewer as «ты». Register, terminology, syntax and document references: `~/.claude/rules/response-style.md` §Register, §Terminology, §Syntax and §First mentions — read it before writing.
 
-- **Prose over bullets.** Two to five short paragraphs per section beat a bullet list; a list is for a genuine enumeration (the debt items, several rejected options). This is the main stylistic difference from the English block, which is all bullets.
+- **Prose over bullets.** Short paragraphs, as many as the section has points; a list is for a genuine enumeration (the debt items, several rejected options). This is the main stylistic difference from the English block, which is all bullets.
 
 ### What may be named, and what may not
 
@@ -170,7 +170,7 @@ Your entire response is a single fenced code block tagged `markdown` — no prea
 ### Rules
 
 - **All four sections always present.** Unlike the PR description, an empty section here is itself an answer — write one honest line («Техдолга не добавили: TODO в diff нет, `docs/techdebt/` не тронут») instead of dropping the heading. The reviewer came for four answers.
-- «Что сделано» carries the risk. There is no separate «на что смотреть» section — a risky spot is described where it belongs, next to the case that creates it: what could go wrong, what it would cost, and why the chosen behaviour prevents it. What qualifies: a contract another team or repo codes against; a migration, backfill or one-shot; anything touching money, access or deletion; a rule that only holds because something distant behaves as expected; a case the tests do not cover. Rank by risk and stop at four or five — a letter that flags everything flags nothing.
+- «Что сделано» carries the risk. There is no separate «на что смотреть» section — a risky spot is described where it belongs, next to the case that creates it: what could go wrong, what it would cost, and why the chosen behaviour prevents it. What qualifies: a contract another team or repo codes against; a migration, backfill or one-shot; anything touching money, access or deletion; a rule that only holds because something distant behaves as expected; a case the tests do not cover. Name every spot that qualifies, ranked by risk, and nothing beyond this list: a letter that flags everything flags nothing.
 - **The letter describes the end state against base, never the branch's history.** The reviewer reviews one change, `git diff MB`. A version that lived only inside the branch never reached base, so «первая версия делала X, исправлено» hands them a state they will never see: it reads as a defect report on code that does not exist, or as self-praise. Review-fix commits and the order the work was done in are the same history. Two things survive from it, both said in the present tense about the code as it is:
   - an approach the branch tried and dropped, if a reviewer might re-propose it → a rejected alternative, one sentence with the reason: «фиксированное время блокировки не годится: худшее нажатие длится 165 с»;
   - a defect that exists on base and this MR fixes → a change against base, described as one.

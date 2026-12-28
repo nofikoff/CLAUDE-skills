@@ -25,7 +25,8 @@ changes; «Сделано» and «Схема БД» then say that the branch ran
 
 ## Gathering facts
 
-Sources run from cheap to expensive; stop as soon as a section has something to answer with.
+Sources run from cheap to expensive; open the next one only for what the previous ones leave
+unanswered. «Осталось» is the exception: it comes from source 4 whenever such a document exists.
 
 1. **Session context.** What was done in this conversation — the only source that answers "which
    decisions were made" without guessing.
@@ -68,8 +69,9 @@ add sections. Headings are printed in Russian, as named:
 8. **Техдолг** — deliberately deferred: TODO in code, a disabled test, a temporary solution, an
    open checklist item.
 
-**Budget — one page, hard.** The whole report ≤ 40 lines. A section has 1–4 bullets, a bullet is
-one line — this deliberately overrides `~/.claude/rules/response-style.md`'s two-to-three-sentence
+**Budget — one page, about 40 lines.** A section that holds more than fits shows the most important
+items and ends with «и ещё N» plus the file that lists the rest: a silent cut reads as a complete
+list. A bullet is one line — this deliberately overrides `~/.claude/rules/response-style.md`'s two-to-three-sentence
 list items and its summary paragraph before details: «Сейчас» and «Задача» are the opening, the
 report has a fixed budget, and the one-liners are what keeps it on one page. A
 section with no facts prints as one line «— нет»: the order stays stable and it shows the question

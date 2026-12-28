@@ -64,8 +64,7 @@ Show the action list derived from the `fail`/`warn` rows and take one approval f
      install's: `git log --format=%ae | sort -u` names another author → they stay and are committed,
      because a colleague's session has no personal set. The author alone, or no commits yet →
      `rm -rf .claude/skills/speckit-*` right after the install and after every
-     `specify integration upgrade claude`, which writes them back. On 2026-10-04 they landed in a
-     solo bot repo, and the author asked why, since Spec Kit is installed globally.
+     `specify integration upgrade claude`, which writes them back.
    - `speckit.no-persist` warn → `specify integration upgrade claude`. It refuses when a managed file
      was modified locally: show that list; `--force` only on the user's word, **own approval**.
    - `speckit.branch-hook` fail → the fix column's `specify extension disable <extension>`. It takes

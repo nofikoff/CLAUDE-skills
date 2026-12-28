@@ -69,7 +69,7 @@ Split only along intentions:
 
 - Independent fixes or features made in the same session → one commit each.
 - A behaviour-preserving refactor → its own commit, before the change built on it: `git bisect` then lands on the behaviour change, not on the move.
-- **One file across two intentions → split it by hunks only when each part would really be reverted on its own.** Otherwise it is one commit whose body lists the parts. A hunk split commits a state of the file nobody wrote: on 2026-12-06 a rex hook and an expo plugin line, split across two commits, left `settings.json` invalid JSON in the first one, and reverting the second alone would have restored it — Claude Code then reads no settings and runs no hooks. A file that is split anyway is checked at each commit it lands in: `git show <sha>:<path>` through its parser (`python3 -m json.tool` for JSON), a script through its syntax check.
+- **One file across two intentions → split it by hunks only when each part would really be reverted on its own.** Otherwise it is one commit whose body lists the parts. A hunk split commits a state of the file nobody wrote, and that state can be broken: half of a `settings.json` edit is invalid JSON, and Claude Code then reads no settings and runs no hooks. A file that is split anyway is checked at each commit it lands in: `git show <sha>:<path>` through its parser (`python3 -m json.tool` for JSON), a script through its syntax check.
 
 ## Format
 
@@ -97,7 +97,7 @@ The reader is mostly an agent: it reaches the commit through `git log --grep`, `
 
 - Commit on the branch that is checked out; never create or switch one. The harness's «if on the default branch, branch first» is overridden here: which branch gets the work is the author's call (`~/.claude/CLAUDE.md` §Git Branches says how a branch is created when asked)
 - NEVER use `git add -A` or `git add .` — always add specific files
-- Before staging a group, `git diff --cached --name-only`; a non-empty index is emptied first (`git restore --staged .`). `git commit` takes the whole index, so files staged earlier — by this session before a compaction, or by another session — ride into the group under its message. On 2026-11-15 a docs commit of six files carried 21, the feature's code among them.
+- Before staging a group, `git diff --cached --name-only`; a non-empty index is emptied first (`git restore --staged .`). `git commit` takes the whole index, so files staged earlier — by this session before a compaction, or by another session — ride into the group under its message.
 - Attribution lines: `~/.claude/CLAUDE.md` §Git Commits
 - NEVER amend existing commits
 - NEVER skip pre-commit hooks (no `--no-verify`)
