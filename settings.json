@@ -22,6 +22,7 @@
     "ask": [],
     "defaultMode": "auto"
   },
+  "disableClaudeAiConnectors": true,
   "hooks": {
     "SessionStart": [
       {
@@ -216,9 +217,9 @@
   "enabledPlugins": {
     "frontend-design@claude-plugins-official": false,
     "code-review@claude-plugins-official": false,
-    "expo@claude-plugins-official": true
+    "expo@claude-plugins-official": true,
+    "typescript-lsp@claude-plugins-official": true
   },
-  "disableClaudeAiConnectors": true,
   "language": "Russian",
   "effortLevel": "xhigh",
   "modelSettings": {
