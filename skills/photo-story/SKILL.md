@@ -28,6 +28,8 @@ Talk to the author in Russian. Start without questions when the folder is known,
 - **35-45 shots for a minute and a half.** Every guest appears at least once; two shots of the same people in the same pose never.
 - Emotion beats sharpness, sharpness beats composition. Closed eyes and a turned-away face drop a shot unless the moment is the point (a hug, a kiss, laughter).
 - Details — glasses, food, balloons, a pet — are short pauses between people, half a bar each.
+- **A hero of the film** (one child, one couple): photos of the same person in the same clothes and pose look like repeats, so 3-4 of them at most, each at another distance or in another action. The rest of the hero's time is video, when the folder has one. Close-ups of strangers go first.
+- **Video in the folder** → find its scenes with ffmpeg `select='gt(scene,0.25)'`, lay out a frame of each with its second, then half-second steps around the moments chosen.
 - **The wall takes 3-5 photos that read as a set:** different people or distances, one of them black and white at most. Only the people the author named, and nobody else in the frame when they asked for a couple.
 - **People are matched to photos and descriptions the author gave**, by clothes and company across the shoot. A guest nobody named stays «гость»; no guesses about who is related to whom.
 - **No retouching of faces and bodies.** The tools are crop and shadow lift. Before correcting a warm cast look at something white: a white shirt that is white means the warmth is the light of the place, and cooling it turns skin blue.
@@ -60,7 +62,8 @@ Coordinates are fractions of the upright photo, from the top-left corner.
     {"id": "9631", "cx": 0.42},
     {"id": "0109", "zoom": 0.7},
     {"id": "0229", "pan": [0.3, 0.7], "bars": 2},
-    {"id": "9716", "fit": [0.08, 0, 0.58, 1]}
+    {"id": "9716", "fit": [0.08, 0, 0.58, 1]},
+    {"video": "party.mp4", "at": 58.75, "bars": 1.5, "cx": [0.86, 0.7, 0.54]}
   ],
   "prints": [{"id": "9789", "name": "объятие", "crop": [0.12, 0.02, 0.82, 0.82], "lift": 0.1}]
 }
@@ -70,6 +73,7 @@ Coordinates are fractions of the upright photo, from the top-left corner.
 - `bars` — length in bars of four beats, 1 by default. The last shot lasts until `end`, and 3-6 seconds suit it.
 - No framing keys: the window follows the faces with a slow zoom. `cx` moves it when a pet or a gift is cut off. `zoom` is the part of the height that stays: 0.65-0.8 for people shot full length from afar.
 - **Horizontal photo:** the default window when its people stand close together; `pan` for a group in a row; `fit` when neither holds everybody — that part is shown whole over its own blurred copy. Trim empty sides in `fit`, or people come out small.
+- **A moment of a video** instead of a photo: `video` is a path inside the folder, `at` its second. `cx` as a list follows a moving person, its values are spread evenly over the shot; `cy` and `zoom` below 1 cut closer. The sound is dropped, and the film takes the frame rate of the video. A shot reads 0.4 s more than its bars, and a cut of the source inside it is refused with its second.
 - `prints.crop` keeps 2:3, 3:4 or 4:5, the sizes a photo lab prints. Cut at the waist or mid-thigh, never at a joint. `lift` 0-0.2 raises shadows.
 
 The scripts check the file before rendering and name every mistake.

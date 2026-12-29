@@ -90,6 +90,16 @@ class FilmTest(unittest.TestCase):
                             ([{"id": "1"}, {"id": "4", "fit": [0, 0, 1, 1], "cx": .5}], "fit excludes")):
             self.assertIn(text, self.found(shots=shots))
 
+    def test_video_shots(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "v.mp4").touch()
+            for extra, text in (({"at": 3, "cx": [.2, .6]}, ""), ({"at": 3, "cx": .4, "cy": .5, "zoom": .8}, ""),
+                                ({}, "at needs"), ({"at": 1, "cx": [.2, 2]}, "cx needs"), ({"at": 1, "cx": []}, "cx needs"),
+                                ({"at": 1, "fit": [0, 0, 1, 1]}, "unknown keys: fit"), ({"at": 1, "video": "no.mp4"}, "no such video")):
+                shots = [{"id": "1"}, dict({"video": "v.mp4"}, **extra), {"id": "2"}]
+                found = " | ".join(film.problems(dict(self.film, shots=shots), self.photos, folder))
+                self.assertIn(text, found) if text else self.assertEqual(found, "")
+
     def test_shots_against_the_length_of_the_music(self):
         self.assertIn("too long", self.found(shots=[{"id": "1", "bars": 4}, {"id": "2"}]))
         self.assertIn("goes on for", self.found(music=dict(MUSIC, end=60)))
@@ -101,10 +111,12 @@ class FilmTest(unittest.TestCase):
 
     def test_the_example_of_the_skill_text_is_valid(self):
         example = json.loads(re.search(r"```json\n(.*?)```", (SKILL / "SKILL.md").read_text(encoding="utf-8"), re.S).group(1))
-        used = {s["id"] for s in example["shots"]} | {p["id"] for p in example["prints"]}
+        used = {s["id"] for s in example["shots"] if "id" in s} | {p["id"] for p in example["prints"]}
         photos = [dict(shot(width=3000, height=2000), id=i) for i in used]
         example["music"]["end"] = film.cuts(example)[-2] + 4  # six shots do not fill a whole track
-        self.assertEqual(film.problems(example, photos), [])
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "party.mp4").touch()
+            self.assertEqual(film.problems(example, photos, folder), [])
 
 
 class MusicTest(unittest.TestCase):

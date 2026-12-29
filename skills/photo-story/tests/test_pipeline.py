@@ -104,6 +104,22 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue((out / "печать/2_тест_9999.jpg").is_file())
         self.assertEqual(digests(self.folder), self.before, "an original was changed")
 
+    def test_video_shot_keeps_its_rate_and_refuses_a_source_cut(self):
+        # Two scenes joined at the second 3; 25 fps.
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=3", "-f", "lavfi", "-i", "color=white:s=640x360:r=25:d=3",
+               "-filter_complex", "concat=n=2", "-pix_fmt", "yuv420p", self.folder / "v.mp4")
+        self.addCleanup((self.folder / "v.mp4").unlink)
+        shots = [{"id": "9998"}, {"video": "v.mp4", "at": .2, "cx": [.3, .7]}, {"id": "0001"}]
+        self.write(output="video.mp4", shots=shots)
+        self.ok("render", self.folder)
+        rate = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=avg_frame_rate",
+                               "-of", "csv=p=0", str(self.folder / "_отбор/video.mp4")], check=True, capture_output=True, text=True)
+        self.assertEqual(rate.stdout.strip(), "25/1")
+        for at, text in ((1.6, "a cut of its own at 3.0"), (5, "ends or breaks before")):
+            shots[1]["at"] = at
+            self.write(shots=shots)
+            self.assertIn(text, self.call("preview", self.folder).stderr)
+
     def test_wrong_film_is_refused_before_rendering(self):
         self.write(output="never.mp4", shots=[{"id": "9998"}, {"id": "777"}])
         done = self.call("render", self.folder)

@@ -6,6 +6,7 @@ from catalog import Refusal, by_id, work
 
 FRAME = 1080 / 1920
 SHOT_KEYS = {"id", "bars", "pan", "fit", "cx", "zoom"}
+VIDEO_KEYS = {"video", "at", "bars", "cx", "cy", "zoom"}
 PRINT_KEYS = {"id", "name", "crop", "lift"}
 
 
@@ -34,21 +35,42 @@ def cuts(film):
     return out + [music["end"]]
 
 
-def shot_problems(shot, photo):
-    extra = set(shot) - SHOT_KEYS
+def shot_name(shot):
+    return "{}@{}".format(shot["video"], shot.get("at")) if "video" in shot else str(shot.get("id"))
+
+
+def common_problems(shot, allowed):
+    extra = set(shot) - allowed
     if extra:
         yield "unknown keys: " + ", ".join(sorted(extra))
+    if "zoom" in shot and not (isinstance(shot["zoom"], (int, float)) and 0.3 <= shot["zoom"] <= 1):
+        yield "zoom needs 0.3-1, the part of the height that stays"
+    bars = shot.get("bars", 1)
+    if not isinstance(bars, (int, float)) or bars < 0.5 or bars * 4 % 1:
+        yield "bars needs a multiple of 0.25, 0.5 at least"
+
+
+def video_problems(shot, folder):
+    yield from common_problems(shot, VIDEO_KEYS)
+    if not (Path(folder) / str(shot["video"])).is_file():
+        yield "no such video in the folder"
+    if not isinstance(shot.get("at"), (int, float)) or shot["at"] < 0:
+        yield "at needs the second of the video where the shot starts"
+    track = shot.get("cx", .5)
+    if not fractions(track if isinstance(track, list) else [track], len(track) if isinstance(track, list) and track else 1):
+        yield "cx needs a fraction of the width or a list of them, spread evenly over the shot"
+    if not fractions([shot.get("cy", .5)], 1):
+        yield "cy needs a fraction of the height"
+
+
+def shot_problems(shot, photo):
+    yield from common_problems(shot, SHOT_KEYS)
     if "fit" in shot and set(shot) & {"pan", "cx", "zoom"}:
         yield "fit excludes pan, cx and zoom"
     if "pan" in shot and not fractions(shot["pan"], 2):
         yield "pan needs [from, to] as fractions of the width"
     if "cx" in shot and not fractions([shot["cx"]], 1):
         yield "cx needs a fraction of the width"
-    if "zoom" in shot and not (isinstance(shot["zoom"], (int, float)) and 0.3 <= shot["zoom"] <= 1):
-        yield "zoom needs 0.3-1, the part of the height that stays"
-    bars = shot.get("bars", 1)
-    if not isinstance(bars, (int, float)) or bars < 0.5 or bars * 4 % 1:
-        yield "bars needs a multiple of 0.25, 0.5 at least"
     if "fit" in shot:
         wrong = box_problem(shot["fit"])
         if wrong:
@@ -57,7 +79,7 @@ def shot_problems(shot, photo):
             yield "fit is taller than the frame: use zoom or cx instead"
 
 
-def problems(film, photos):
+def problems(film, photos, folder="."):
     known = by_id(photos)
     found, shots, music = [], film.get("shots") or [], film.get("music") or {}
     if len(shots) < 2:
@@ -67,7 +89,10 @@ def problems(film, photos):
         found.append("music: no " + ", ".join(missing) + " (`photo.py music grid` prints them)")
     seen = set()
     for shot in shots:
-        name = "shot {}: ".format(shot.get("id"))
+        name = "shot {}: ".format(shot_name(shot))
+        if "video" in shot:
+            found += [name + p for p in video_problems(shot, folder)]
+            continue
         if shot.get("id") not in known:
             found.append(name + "no such photo")
             continue
@@ -108,7 +133,7 @@ def load(folder, photos):
         film = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as error:
         raise Refusal("film.json: {}".format(error))
-    found = problems(film, photos)
+    found = problems(film, photos, folder)
     if found:
         raise Refusal("film.json:\n  " + "\n  ".join(found))
     return film

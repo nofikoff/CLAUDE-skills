@@ -14,10 +14,55 @@ import film as films
 from images import open_photo
 
 cv2.setNumThreads(1)
-WIDTH, HEIGHT, FPS = 1080, 1920, 30
+WIDTH, HEIGHT = 1080, 1920
 FONT = "/System/Library/Fonts/Supplemental/Georgia Italic.ttf"
 X264 = ["-c:v", "libx264", "-preset", "fast", "-crf", "19", "-threads", "2",
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+
+
+def probe(folder, shot):
+    """Upright width and height and the frame rate of a video."""
+    stream = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=avg_frame_rate,width,height:stream_side_data=rotation", "-of", "json",
+         str(catalog.Path(folder) / shot["video"])], check=True, capture_output=True).stdout)["streams"][0]
+    top, bottom = map(int, stream["avg_frame_rate"].split("/"))
+    size = stream["width"], stream["height"]
+    turned = any(abs(d.get("rotation", 0)) % 180 == 90 for d in stream.get("side_data_list", []))
+    return (size[::-1] if turned else size) + (top / bottom,)
+
+
+def frame_rate(folder, film):
+    """The film takes the rate of its first video: 25 fps shown at 30 either stutters or runs fast."""
+    for shot in film["shots"]:
+        if "video" in shot:
+            rate = round(probe(folder, shot)[2])
+            return rate if 24 <= rate <= 30 else rate // 2 if rate in (48, 50, 60) else 30
+    return 30
+
+
+def read_clip(folder, shot, seconds, fps):
+    """Frames of a video shot as BGR at the rate of the film."""
+    path = str(catalog.Path(folder) / shot["video"])
+    w, h, _ = probe(folder, shot)
+    need = int(seconds * fps) + 2
+    done = subprocess.run(
+        ["ffmpeg", "-v", "error", "-ss", str(shot["at"]), "-i", path, "-an", "-vf",
+         "fps={},scale=-2:'min(ih,{})':in_color_matrix=bt709".format(fps, HEIGHT), "-frames:v", str(need),
+         "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True)
+    if h > HEIGHT:
+        w, h = round(w * HEIGHT / h / 2) * 2, HEIGHT
+    frames = np.frombuffer(done.stdout, np.uint8)
+    if done.returncode or len(frames) < need * w * h * 3:
+        raise catalog.Refusal("{}: the video ends or breaks before the shot does".format(films.shot_name(shot)))
+    frames = frames.reshape(-1, h, w, 3)
+    small = np.stack([cv2.resize(f, (64, 36), interpolation=cv2.INTER_AREA) for f in frames]).astype(np.int16)
+    jumps = np.abs(np.diff(small, axis=0)).mean((1, 2, 3))
+    worst = int(jumps.argmax())
+    if jumps[worst] > 20 and jumps[worst] > 4 * np.median(jumps):
+        raise catalog.Refusal("{}: the video has a cut of its own at {:.2f} s, move `at` or shorten the shot".format(
+            films.shot_name(shot), shot["at"] + (worst + 1) / fps))
+    return frames
 
 
 class Film:
@@ -25,7 +70,7 @@ class Film:
         self.folder, self.film, self.shots = folder, film, film["shots"]
         self.photos = catalog.by_id(photos)
         self.cuts = films.cuts(film)
-        self.end = self.cuts[-1]
+        self.end, self.fps = self.cuts[-1], frame_rate(folder, film)
         self.clip = lru_cache(maxsize=3)(self.load)
 
     def dissolve(self, k):
@@ -34,6 +79,8 @@ class Film:
     def load(self, k):
         """Pre-scaled photo, first and last window (centre x, centre y, height), backdrop of a `fit` shot."""
         shot = self.shots[k]
+        if "video" in shot:
+            return read_clip(self.folder, shot, self.cuts[k + 1] - self.cuts[k] + .36, self.fps)
         photo = self.photos[shot["id"]]
         a = cv2.cvtColor(np.asarray(open_photo(self.folder, photo["name"])), cv2.COLOR_RGB2BGR)
         h, w = a.shape[:2]
@@ -65,9 +112,19 @@ class Film:
         return cv2.resize(a, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
 
     def draw(self, k, t):
-        a, first, last, back = self.clip(k)
         begin, finish = self.cuts[k] - .18, self.cuts[k + 1] + .18
         u = min(max((t - begin) / (finish - begin), 0), 1)
+        shot = self.shots[k]
+        if "video" in shot:
+            frames = self.clip(k)
+            a = frames[min(max(round((t - begin) * self.fps), 0), len(frames) - 1)]
+            track = shot.get("cx", .5)
+            track = track if isinstance(track, list) else [track]
+            across = np.interp(u, np.linspace(0, 1, len(track)), track)
+            window = across * a.shape[1], shot.get("cy", .5) * a.shape[0], a.shape[0] * shot.get("zoom", 1)
+            first, last, back = window, window, None
+        else:
+            a, first, last, back = self.clip(k)
         h, w = a.shape[:2]
         if back is not None:
             tall = min(HEIGHT, round(WIDTH * h / w))
@@ -105,7 +162,7 @@ class Film:
         return (frame * shade * (1 - text) + 250 * text).astype(np.uint8)
 
     def frame(self, n):
-        t = n / FPS
+        t = n / self.fps
         k = max(j for j in range(len(self.shots)) if self.cuts[j] <= t)
         out = self.draw(k, t)
         for j, other in ((k, k - 1), (k + 1, k + 1)):  # the neighbour across the nearest cut
@@ -123,7 +180,7 @@ def part(job):
     movie = Film(folder, film, photos)
     pipe = subprocess.Popen(
         ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "{}x{}".format(WIDTH, HEIGHT),
-         "-r", str(FPS), "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"] + X264 + [str(target)],
+         "-r", str(movie.fps), "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"] + X264 + [str(target)],
         stdin=subprocess.PIPE)
     for n in range(start, stop):
         pipe.stdin.write(movie.frame(n).tobytes())
@@ -139,13 +196,13 @@ def strip(job):
     a, b = movie.cuts[k], movie.cuts[k + 1]
     pair = [cv2.resize(movie.draw(k, t), (150, 267), interpolation=cv2.INTER_AREA) for t in (a + .1, b - .1)]
     out = cv2.copyMakeBorder(np.hstack(pair), 26, 4, 2, 4, cv2.BORDER_CONSTANT)
-    cv2.putText(out, "{}: {}".format(k + 1, movie.shots[k]["id"].encode("ascii", "replace").decode()), (4, 19),
+    cv2.putText(out, "{}: {}".format(k + 1, films.shot_name(movie.shots[k])[-20:].encode("ascii", "replace").decode()), (4, 19),
                 cv2.FONT_HERSHEY_SIMPLEX, .6, (0, 255, 255), 1, cv2.LINE_AA)
     return out
 
 
 def used(film, photos):
-    return catalog.pick(photos, [s["id"] for s in film["shots"]])
+    return catalog.pick(photos, [s["id"] for s in film["shots"] if "id" in s])
 
 
 def preview(folder, film, photos):
@@ -154,7 +211,7 @@ def preview(folder, film, photos):
     for old in work.glob("preview_*.jpg"):
         old.unlink()
     with ProcessPoolExecutor(8) as pool:
-        cells = list(pool.map(strip, [(folder, film, photos, k) for k in range(len(photos))]))
+        cells = list(pool.map(strip, [(folder, film, photos, k) for k in range(len(film["shots"]))]))
     out = []
     for start in range(0, len(cells), 21):
         some = cells[start:start + 21]
@@ -170,7 +227,8 @@ def preview(folder, film, photos):
 def render(folder, film, photos):
     work, photos, target = catalog.work(folder), used(film, photos), catalog.selection(folder) / film["output"]
     music, end = films.music_file(folder, film), film["music"]["end"]
-    total, count = int(end * FPS), min(8, os.cpu_count() or 4)
+    fps = frame_rate(folder, film)
+    total, count = int(end * fps), min(8, os.cpu_count() or 4)
     edges = [total * n // count for n in range(count + 1)]
     with ProcessPoolExecutor(count) as pool:
         parts = list(pool.map(part, [(folder, film, photos, n, edges[n], edges[n + 1]) for n in range(count)]))
@@ -182,12 +240,12 @@ def render(folder, film, photos):
                     "-movflags", "+faststart", str(draft)], check=True)
     for p in parts:
         p.unlink()
-    check(draft, films.cuts(film), total, work / "check.jpg")
+    check(draft, films.cuts(film), total, fps, work / "check.jpg")
     draft.replace(target)
     return target
 
 
-def check(video, cuts, total, mosaic):
+def check(video, cuts, total, fps, mosaic):
     """Decodes the whole file and lays out the middle frame of every shot as the viewer gets it."""
     facts = json.loads(subprocess.run(
         ["ffprobe", "-v", "error", "-count_packets", "-show_entries", "stream=codec_type,width,height,nb_read_packets",
@@ -195,7 +253,7 @@ def check(video, cuts, total, mosaic):
     pictures = [s for s in facts if s["codec_type"] == "video"]
     if len(facts) != 2 or not pictures or int(pictures[0]["nb_read_packets"]) != total:
         raise catalog.Refusal("the finished file is broken: {}".format(facts))
-    middles = [int((a + b) / 2 * FPS) for a, b in zip(cuts, cuts[1:])]
+    middles = [int((a + b) / 2 * fps) for a, b in zip(cuts, cuts[1:])]
     done = subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(video), "-an", "-vf",
          "select='{}',scale=200:-2,tile=11x{}".format("+".join("eq(n,{})".format(m) for m in middles), -(-len(middles) // 11)),
