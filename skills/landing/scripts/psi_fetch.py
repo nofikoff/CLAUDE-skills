@@ -72,7 +72,6 @@ def api_message(raw: bytes) -> str:
 
 
 def request(url: str, strategy: str, key: str) -> bytes:
-    # techdebt: docs/techdebt/2026-11-09-landing-audit-psi-and-browser-ga4-never-run.md
     query = urllib.parse.urlencode({"url": url, "strategy": strategy, "category": "performance"})
     req = urllib.request.Request(f"{API_URL}?{query}", headers={"X-goog-api-key": key, "Accept": "application/json"})
     try:

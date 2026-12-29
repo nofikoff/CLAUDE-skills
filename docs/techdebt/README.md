@@ -32,7 +32,6 @@
 - [2026-11-06 — `/seo core`: Google отвечает местом по IP, две трети загрузок выдачи впустую](2026-11-06-seo-serp-device-place-falls-back-to-ip.md) — 6 снимков из 17 загрузок 2026-11-06; сначала замер по журналам `loads/`, затем прокси или пересмотр `refresh` в ADR.
 - [2026-10-12 — `--handoffs` делает все git-проверки](2026-10-12-landing-handoffs-runs-full-git-checks.md) — лишняя работа внутри общего бюджета 5 с вызова `/seo status`.
 - [2026-11-09 — quick review оставляет гипотезы ADR и spec непроверенными ниже лимита](2026-11-09-review2-unchecked-requirement-hypotheses.md) — у источников 3–4 есть потолок без пола: quick 2026-11-04 проверил 0 из 11 совпавших ADR; закрывается полом в `hypotheses.md` §Limits и отказом `render`.
-- [2026-11-09 — `/landing audit` ни разу не запускал PSI и GA4 через браузер на реальной странице](2026-11-09-landing-audit-psi-and-browser-ga4-never-run.md) — аудиты есть только на nx-p, где GA4 шёл через `analytics-mcp`, а ключа PSI нет; закрывается приёмкой на example.com.
 
 - [2026-12-20 — duet-mailbox: имя сессии из недокументированного `sessions/<pid>.json`, а не из `claude agents --json`](2026-12-20-duet-mailbox-claude-agents-json-liveness.md) — замер: команда видит только свой каталог конфигурации, `startedAt` не равен `lstart`, имя берёт из того же файла; переход — когда файл сменит формат.
 - [2026-12-20 — duet-mailbox: нет собственного предела подряд идущих `block` на Stop](2026-12-20-duet-mailbox-stop-block-cap.md) — единственная защита — `stop_hook_active`; предел Claude Code (8) сбрасывается и настраивается.
