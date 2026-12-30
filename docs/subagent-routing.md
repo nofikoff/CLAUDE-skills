@@ -30,6 +30,7 @@ A chainless agent is dispatched only with a prompt that carries what the chain w
 | finder, `final` | review2-full | `reviewer` | `roles.json` | Same. |
 | hypothesis checker | review2 Step 5, review2-full wave 2 (`references/hypotheses.md`) | `reviewer` | `roles.json` | Follows the runtime path into framework code, told neither side is the default. The defect four finders missed by reading a declaration was found by the strong model reading the framework ([ADR-001](adr/adr-001-deep-review-hypotheses-over-category-finders.md)). |
 | skeptic | review2 `references/verify.md` verify pass | `reviewer` | `roles.json` | Refutation needs the strongest model but not its deepest search, so `high` rather than the session's effort. |
+| skeptic outside a review | speckit-clarify step 10, a dispatch by hand | `reviewer` | `opus` | Same reason. No `check` reads these dispatches, so the model is the caller's to pass (`~/.claude/CLAUDE.md` §Code review). |
 
 For the review rows the model floor and profile are data in `~/.claude/skills/review2/scripts/roles.json`, enforced by `review_run.py check` before any report is written — a static table, not a planner deciding per run ([ADR-002](adr/adr-002-review-routing-static-table-no-llm-planner.md)). This file keeps only the why.
 

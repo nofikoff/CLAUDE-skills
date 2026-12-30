@@ -236,7 +236,7 @@ Execution steps:
 
     Why it exists: clarify, checklist and analyze test the documents against each other, none tests a claim against the code or the data. A spec can be internally consistent and false. On package 083 of work-backend (2026-12-07) the skeptic refuted «the newest day of the export lands whole» (it lands in two portions, half a day apart) and a per-app «±2 %» that held only in aggregate — both had passed every gate.
 
-    1. Dispatch one `reviewer` subagent (read-only) with the spec path and this brief, and nothing of your own conclusions — a skeptic handed the author's reading tends to return it confirmed:
+    1. Dispatch one `reviewer` subagent (read-only), `Agent(subagent_type="reviewer", model="opus", …)`, with the spec path and this brief, and nothing of your own conclusions — a skeptic handed the author's reading tends to return it confirmed:
        - attack every number, date and factual claim in spec.md; re-measure what the session can measure (a read-only data source the session already uses — name it and how to query it, never paste credentials);
        - attack every decision the spec marks as the agent's own, and every «safe because…» argument: find the path where it does not hold;
        - find readers, writers and documents of the changed thing that the spec does not name;
