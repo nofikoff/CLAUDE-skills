@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash) hook, registered globally. Blocks catastrophic shell commands
-# unless the command carries the explicit `# allow-destructive` marker.
+# unless the command carries the explicit `# allow-destructive` marker. The same
+# file on PermissionRequest(Bash) refuses for a subagent what nobody would answer.
 #
 # The deny is `hookSpecificOutput.permissionDecision: "deny"` on stdout with
 # exit 0, the shape `scope_check.sh` documents. Exit 1 renders as a hook error
@@ -30,6 +31,26 @@ else
   agent_id="unknown"
 fi
 [[ -z "$cmd" ]] && cmd="$input"
+
+# PermissionRequest: under bypassPermissions Claude Code still asks about a removal
+# it cannot vouch for and about a command it cannot parse. The main session's prompt
+# denies itself after two minutes; a background subagent's waits for a person, and
+# held whole nights (8 h on 2026-12-30). Answering the prompt covers every such form,
+# where a list of patterns here missed the ones with no `rm` in them. In the other
+# modes a prompt is the person's to answer.
+if [[ "$have_jq" == 1 ]] && [[ "$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)" == "PermissionRequest" ]]; then
+  if [[ -n "$agent_id" ]] && [[ "$(printf '%s' "$input" | jq -r '.permission_mode // empty' 2>/dev/null)" == "bypassPermissions" ]]; then
+    # shellcheck disable=SC2016
+    jq -n --arg m 'guard.sh: this command would have stopped on a permission prompt, and nobody answers one of a subagent, so it is refused. Nothing of it has run. Claude Code asks when a removal may reach more than it names, or when the shell may read the command otherwise than it was parsed. Rewrite it, do not repeat it:
+- a glob or a trailing slash under a variable: "${DIR:?}"/*.json instead of $DIR/*.json, or the literal path;
+- a target that is only $(...), or a bare *, or a/*/*: print the paths first, then remove them by their literal names in a command of their own;
+- a variable set from $(pwd) or git rev-parse: the literal path;
+- no rm in it: zsh-only expansions such as ${(f)X}, or quotes nested in $(...): use plain sh, split the command, or put the script into a file.
+A removal you do not need: leave the files and name them in your report.' \
+      '{hookSpecificOutput:{hookEventName:"PermissionRequest", decision:{behavior:"deny", message:$m}}}'
+  fi
+  exit 0
+fi
 
 if printf '%s' "$cmd" | grep -qE '#[[:space:]]*allow-destructive\b'; then
   exit 0

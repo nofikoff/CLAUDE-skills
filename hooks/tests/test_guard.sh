@@ -106,6 +106,42 @@ check allow main 'pgrep -f worker'
 check allow main 'git reset --hard  # allow-destructive'
 check allow sub 'git push  # allow-destructive'
 
+# prompt <expected: deny|ask> <caller: main|sub> <permission mode> <command>
+# A PermissionRequest is answered by the decision object; no output leaves the prompt to the person.
+prompt() {
+  local payload out code got
+  payload="$(jq -n --arg c "$4" --arg m "$3" --arg a "$2" \
+    '{hook_event_name:"PermissionRequest", permission_mode:$m, tool_name:"Bash", tool_input:{command:$c}}
+     + (if $a == "sub" then {agent_id:"a123"} else {} end)')"
+  out="$(printf '%s' "$payload" | "$guard" 2>/dev/null)"
+  code=$?
+  if [[ "$code" == 0 && -z "$out" ]]; then
+    got=ask
+  elif [[ "$code" == 0 ]] && printf '%s' "$out" | jq -e '.hookSpecificOutput
+      | .hookEventName == "PermissionRequest" and .decision.behavior == "deny" and (.decision.message | length > 0)
+        and (has("permissionDecision") | not)' >/dev/null 2>&1; then
+    got=deny
+  else
+    got="exit=$code $out"
+  fi
+  report "prompt $2 $3" "$1" "$got" "$4"
+}
+
+# Real commands that held a background subagent for hours, one without any rm.
+# shellcheck disable=SC2016
+stalls=(
+  'touch $S/stop; sleep 12; rm -f $S/*.json $S/srv/pre.js'
+  'rm -rf "$(cat $S/snap.path)"'
+  'for f in ${(f)F}; do grep -n mask $f; done'
+)
+for stall in "${stalls[@]}"; do
+  prompt deny sub bypassPermissions "$stall"
+  prompt ask main bypassPermissions "$stall"
+  prompt ask sub default "$stall"
+  check allow sub "$stall"
+done
+prompt deny sub bypassPermissions 'rm -rf "$D"/*  # allow-destructive'
+
 # Without jq the deny takes the exit 2 path, and the caller is unknown.
 sandbox="$(mktemp -d)"
 trap 'rm -rf "$sandbox"' EXIT
