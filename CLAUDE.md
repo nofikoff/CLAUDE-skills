@@ -87,6 +87,7 @@ Prose a human reads — chat, HTML reports, letters to colleagues, review report
 
 ## Testing
 - Run tests in Docker before considering feature complete
+- **A new test for a fix is run on the code without the fix first, and must fail there.** One that passes proves nothing: rework it until it fails for the reason of the defect, then apply the fix. Fix already written → take it out of the file for that run and put it back. (On 2026-12-30 two tests of one session passed on the unfixed code: the fixture's id order happened to be the expected order.)
 - A request of a Playwright e2e test that never reached the server → look at the test's own `page.route` / `context.route` handlers before the backend or the edge (`rules/playwright-e2e.md`, loads with the e2e files)
 
 ## Docker: every name carries the repo
