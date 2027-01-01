@@ -125,6 +125,7 @@ The marketplace plugin `code-review@claude-plugins-official` is **disabled on pu
 - Why it bites, and neither symptom names its cause: bare `git pull` merges the BASE into the working branch silently, and `git status` reports ahead/behind against the base, so "behind by N" means the base moved, not that the branch lags its own remote copy. (`git push` is the one that fails loudly — `push.default=simple` refuses on the name mismatch.)
 - First push is explicit: `git push -u origin <name>`.
 - Branch already tracking a base → `git branch --unset-upstream`.
+- **Another live session is changing files in the same checkout → a fix goes to it through `SendMessage` (`ListAgents` names it), and I edit no tracked file there.** Its commits, test runs and reviews break on a tree or a HEAD moved under them (author, 2026-12-31). The message carries the diagnosis and what the author has not authorised (push, deploy). Read-only checks and ignored notes in `docs/_local/` stay mine.
 
 ## Code Quality Philosophy: Correctness Over Speed
 When faced with two implementation approaches:
