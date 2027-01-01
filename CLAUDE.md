@@ -110,6 +110,8 @@ Six review surfaces, and the choice is **not** a cost ladder. Two axes decide it
 
 **A review of an MR the author asked me to bring to merge includes fixing its findings, the ones in documents too:** fix, verify, push, and only then merge. Only a finding that needs the author's decision goes to the author; stopping at the report is not an option.
 
+**«Выкладывай» for a code change no review has seen yet → `/review2` runs first, before the commit, without the author asking for it** (author, 2027-01-01). Already reviewed in this work → no second run; only code changed since that review, beyond the fixes of its own findings, counts as unseen.
+
 **A skeptic always runs on Opus, and the dispatch says so: `Agent(subagent_type="reviewer", model="opus", …)`** (author, 2026-12-30). A skeptic is any agent sent to refute a design, a finding or a claim, by a skill or by hand. The `reviewer` profile defaults to Sonnet for the reading roles, so a dispatch without `model` downgrades it silently.
 
 The marketplace plugin `code-review@claude-plugins-official` is **disabled on purpose** (`settings.json` → `enabledPlugins`): it is built entirely on `gh pr view` / `gh pr comment`, so it is inert on a GitLab remote, and enabling it puts a second command on the `/code-review` name.
