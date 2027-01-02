@@ -7,16 +7,19 @@ stop a session. Runs on the system python 3.9. Test overrides: HARNESS_CLAUDE_DI
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 CLAUDE_DIR = os.environ.get("HARNESS_CLAUDE_DIR") or os.path.expanduser("~/.claude")
 SETTINGS = os.environ.get("HARNESS_SETTINGS") or os.path.join(CLAUDE_DIR, "settings.json")
 # Not checked against Claude Code: an unknown level is reported, never failed on.
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 PROBE_COMMAND = "rm -rf ~"
+RUNNER_SILENCE = 3600  # four missed passes of the deferred runner
 LEAK_HOOKS = ("pre-commit", "pre-merge-commit", "commit-msg", "pre-push")
 # The links into private/, one per explicit .gitignore line (a new link needs both); a public clone has none.
 PRIVATE_LINKS = ("rules/private.md", "skills/asana", "mcp/gsheets", "docs/specs/gsc-oauth-app.md")
@@ -145,9 +148,52 @@ def repository_checks(failures, facts):
         failures.append("gitleaks не найден в PATH: pre-commit, pre-merge-commit и commit-msg откажут (brew install gitleaks)")
 
 
+def awake_seconds():
+    """Seconds since the Mac last woke or booted; None when sysctl does not say."""
+    if os.environ.get("HARNESS_AWAKE_SECONDS"):
+        return float(os.environ["HARNESS_AWAKE_SECONDS"])
+    try:
+        proc = subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "kern.waketime", "kern.boottime"], capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    since = [int(s) for s in re.findall(r"\bsec = (\d+)", proc.stdout)]
+    return time.time() - max(since) if since else None
+
+
+def deferred_runner_check(failures, facts):
+    """The runner of skills/later reports every trouble but its own silence. No LaunchAgent: not installed."""
+    agent = os.environ.get("HARNESS_RUNNER_PLIST") or os.path.expanduser("~/Library/LaunchAgents/local.claude.deferred.plist")
+    if not os.path.exists(agent):
+        return
+    hint = ": `python3 ~/.claude/skills/later/scripts/later.py status`"
+    beat = os.path.join(CLAUDE_DIR, "deferred", "heartbeat")
+    undelivered = 0
+    try:
+        silent = time.time() - os.path.getmtime(beat)
+        with open(beat, encoding="utf-8") as fh:
+            undelivered = int(json.load(fh)["undelivered"])
+    except FileNotFoundError:
+        silent = time.time() - os.path.getmtime(agent)  # installed and no pass has gone well yet
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        failures.append("отметка журнала отложенных задач не читается (%s)%s" % (exc.__class__.__name__, hint))
+        return
+    awake = awake_seconds()
+    if undelivered:
+        failures.append("журнал отложенных задач сутки не может отправить сообщений: %d%s" % (undelivered, hint))
+    if silent <= RUNNER_SILENCE:
+        facts.append("deferred runner alive")
+    elif awake is not None and awake <= RUNNER_SILENCE:
+        facts.append("deferred runner silent for %d min, the Mac woke recently" % (silent // 60))
+    else:
+        failures.append("журнал отложенных задач молчит %d мин%s" % (silent // 60, hint))
+
+
 def run_checks(hook_input):
     failures = []
     facts = []
+    deferred_runner_check(failures, facts)
 
     try:
         with open(SETTINGS, encoding="utf-8") as fh:

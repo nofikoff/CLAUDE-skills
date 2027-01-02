@@ -60,6 +60,8 @@ When the work was driven by a document, closing it is part of this step:
 - **A Spec Kit package** (pinned via `/speckit-use`, or named in the conversation) → `tasks.md` checkboxes match what was built. A finished package → name `/speckit-retire NNN` in the report; do not run it.
 - **A techdebt entry** → update or close it.
 
+**Checks due on a later date** — whatever this session's answers, memory notes or `tasks.md` leave to be verified on a later day → file each through `/later` now, rehearsal included, and write the task id beside the open item. `later.py list` first: it may be there already. A date left only in a note is a check nobody makes.
+
 **Debt this session reached** — always, when the repo has `docs/techdebt/`, driving document or not. Only the debt the session's paths reach, never a whole-repo audit: that is `/speckit-revision`'s, run before every package, and here it would turn into questions the author cannot answer at the end of the day.
 
 1. `python3 ~/.claude/skills/speckit-revision/scripts/revision.py scan --repo <repo> --area <the touched paths of step 1> --json`.

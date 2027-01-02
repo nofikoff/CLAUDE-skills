@@ -200,6 +200,27 @@ ln -s ../private/rules/private.md "$repo/rules/private.md"
 repo_expect "a link without private/" FAILED "нет private/denylist.tsv"
 rm "$repo/rules/private.md"
 
+# The deferred runner (skills/later): installed is what has a LaunchAgent, whatever became of its heartbeat.
+mkdir -p "$tmp/runner/deferred"
+beat="$tmp/runner/deferred/heartbeat"
+runner() {
+  expect "$1" "$2" "$3" HARNESS_SETTINGS="$tmp/ok.json" HARNESS_CLAUDE_DIR="$tmp/runner" HARNESS_AWAKE_SECONDS="$4" \
+    HARNESS_RUNNER_PLIST="$tmp/runner/agent.plist"
+}
+runner "deferred runner not installed" ok "guard denies" 9000
+touch -t 202601010000 "$tmp/runner/agent.plist"
+runner "deferred runner has never finished a pass" FAILED "журнал отложенных задач молчит" 9000
+echo '{"undelivered": 0}' > "$beat"
+runner "deferred runner alive" ok "deferred runner alive" 9000
+echo '{"undelivered": 2}' > "$beat"
+runner "deferred runner cannot deliver" FAILED "не может отправить сообщений: 2" 9000
+echo 'x' > "$beat"
+runner "deferred runner with a broken heartbeat" FAILED "не читается" 9000
+echo '{"undelivered": 0}' > "$beat"
+touch -t 202601010000 "$beat"
+runner "deferred runner silent" FAILED "журнал отложенных задач молчит" 9000
+runner "deferred runner silent because the Mac slept" ok "the Mac woke recently" 60
+
 # Smoke of this machine's own settings.json and repository: red here means the author's live harness is broken.
 expect "live settings.json (author's machine)" ok "guard denies" HARNESS_CLAUDE_DIR=
 
