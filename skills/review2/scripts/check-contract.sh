@@ -431,6 +431,27 @@ have     "$RUN"    'CR_HYPOTHESIS_CAP = 10'             'render: code-review hyp
 lacks    "$QUICK"  'Skill("code-review", "high <target> --max-findings' 'quick never overwrites the sticky --max-findings'
 
 echo
+echo "== widened hypotheses (ADR-070) =="
+have "$QUICK"  '`spec_packages`'                        'quick: the spec condition comes from init'
+have "$QUICK"  '12 in a'                                'quick: widened ceiling'
+have "$QUICK"  'extractor-1.json'                       'quick: the widened run saves its extractor'
+have "$HYP"    '`spec_packages`'                        'hypotheses.md: requirements come from the packages init named'
+have "$HYP"    '**Quick variant:**'                     'hypotheses.md: extractor prompt without a digest'
+have "$COMMON" '- `spec_packages`'                      'common.md: the field has its definition'
+have "$RUN"    'WIDENED_CAP = HYPOTHESIS_CAP["deep"]'   'render: the widened ceiling is deep'"'"'s'
+have "$RUN"    'WIDENED_LINE = "Гипотезы:"'             'render: receipt line of a widened run'
+have "$REPORT" '`Гипотезы:` is a widened run'           'report.md: receipt line of a widened run'
+have "$RUN"    'запусти extractor'                      'render refuses a widened run without its extractor'
+have "$QUICK"  'запусти extractor'                      'quick: what to do on that refusal'
+have "$RUN"    'отправь остальные checker'              'render refuses unsent requirement hypotheses'
+have "$REPORT" 'отправь остальные checker'              'report.md: what both skills do on that refusal'
+have "$RUN"    'EXTRACTOR_ID = "E"'                     'render: the prefix of a quick extractor'"'"'s ids'
+have "$HYP"    'Number your hypotheses E1, E2'          'hypotheses.md: the quick extractor is told its prefix'
+for f in "$QUICK" "$FULL"; do
+  have "$f" '--hypothesis-contract'                     "${f#"$ROOT"/}: vouches for the floor at init"
+done
+
+echo
 echo "== base detection: one order across skills (speckit-retire/scripts/common.sh default_base) =="
 BASE_ORDER="$(base_orders "${ROOT}/speckit-retire/scripts/common.sh")"
 checks=$((checks + 1))

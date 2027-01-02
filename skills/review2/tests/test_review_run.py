@@ -3079,5 +3079,275 @@ class SkipReasonGuardOldPythonTest(SkipReasonGuardTest):
     python = OLD_PYTHON
 
 
+# ------------------------------------------------------------------ ADR-070: widened hypotheses, and a floor under the ceiling
+
+PKG = "070-hire"
+LOST_CHECKER = {"role": "checker", "status": "dispatched", "dispatches": [dispatch("opus"), dispatch("opus", returned=False)]}
+EXTRACTOR = {"role": "extractor", "status": "dispatched", "dispatches": [dispatch()]}
+CR_FAILED = {"role": "code-review", "status": "failed", "reason": "скилл недоступен"}
+
+
+def spec_hyps(n, start=1):
+    return [hyp(f"H{i}", source=f"spec:FR-{i:03}") for i in range(start, start + n)]
+
+
+def clean(hyps):
+    return [{"id": h["id"], "verdict": "CLEAN", "evidence": "app/A.php:10"} for h in hyps]
+
+
+class WideningMixin:
+    def package(self, name=PKG, message=None):
+        d = self.repo.path / "specs" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "spec.md").write_text("# Spec\n")
+        git(self.repo.path, "add", "-A")
+        git(self.repo.path, "commit", "-q", "--allow-empty", "-m", message or f"docs: add {name}")
+        return f"specs/{name}/spec.md"
+
+    def wide_run(self, hyps, checked=None, paths=(MIG,), spec=True, extractor=True, extra=(), checker=CHECKER,
+                 cr_role=CR_FAILED, reader_hyps=(), flags=("--hypothesis-contract",), **dec):
+        r = self.repo
+        paths = list(paths) + ([self.package()] if spec else [])
+        r.init_paths(paths, "quick", "--code-review-contract", *flags, *extra)
+        r.envelope("reader-1", reader_env([], reader_hyps if extractor else hyps))
+        roles = [READER, cr_role]
+        if extractor:
+            hyps = [dict(h, id="E" + h["id"][1:]) for h in hyps]
+            r.envelope("extractor-1", {"hypotheses": hyps, "test_roots": ["tests"]})
+            roles.append(EXTRACTOR)
+        if hyps:
+            r.envelope("checker-1", {"verdicts": clean(hyps if checked is None else hyps[:checked])})
+            roles.append(checker)
+        r.decisions(dict({"roles": roles, "dispositions": {}}, **dec))
+        return r.run("render")
+
+    def refused(self, p, text):
+        self.assertEqual(p.returncode, 3, p.stdout)
+        self.assertIn(text, p.stderr)
+
+
+class SpecPackagesTest(WideningMixin, Base):
+    def found(self, paths, mode="quick", *extra, **kw):
+        return self.repo.init_paths(paths, mode, "--hypothesis-contract", *extra, **kw).get("spec_packages", "absent")
+
+    def branch(self, name):
+        git(self.repo.path, "switch", "-q", "-c", name)
+
+    def merge(self, name):
+        git(self.repo.path, "merge", "-q", "--no-ff", "-m", f"Merge {name}", name)
+
+    def test_a_package_the_diff_touches(self):
+        self.package()
+        self.assertEqual(self.found(["src/a.php", f"specs/{PKG}/tasks.md"]), [PKG])
+        self.assertEqual(self.found([f"specs/{PKG}/tasks.md"], "deep"), [PKG])
+
+    def test_no_package(self):
+        self.package()
+        self.assertEqual(self.found(["src/a.php", "specs/RETIRED.md", "src/specs/070-hire/x.md"]), [])
+
+    def test_a_package_removed_by_the_diff_is_not_one(self):
+        self.assertEqual(self.found(["specs/069-gone/spec.md"]), [])
+
+    def test_a_trailer_names_the_package_of_a_branch_that_leaves_specs_alone(self):
+        base = git(self.repo.path, "rev-parse", "HEAD")
+        self.package()
+        self.package("071-other")
+        for trailer in ("Spec: 070", f"Spec: {PKG}"):
+            with self.subTest(trailer=trailer):
+                ref = git(self.repo.path, "rev-parse", "HEAD")
+                self.repo.commit(f"feat: x\n\n{trailer}", name="a.txt")
+                self.assertEqual(self.found(["a.txt"], "quick", "--ref", ref, scope="since"), [PKG])
+        # The trailer outranks a path of somebody else's package in the same range.
+        self.assertEqual(self.found(["specs/071-other/spec.md"], "quick", "--base", base), [PKG])
+
+    def test_a_trailer_of_a_retired_package_falls_back_to_the_paths(self):
+        base = git(self.repo.path, "rev-parse", "HEAD")
+        self.package(message="feat: x\n\nSpec: 069")
+        self.assertEqual(self.found([f"specs/{PKG}/spec.md"], "quick", "--base", base), [PKG])
+
+    def test_a_merged_base_lends_neither_its_trailers_nor_its_paths(self):
+        self.package()
+        self.branch("feature")
+        ref = self.repo.commit("feat: own", name="own.txt")
+        git(self.repo.path, "switch", "-q", "main")
+        self.package("099-foreign", message="docs: foreign")
+        self.repo.commit("feat: foreign\n\nSpec: 099", name="foreign.txt")
+        git(self.repo.path, "switch", "-q", "feature")
+        self.merge("main")
+        paths = ["specs/099-foreign/spec.md", "foreign.txt"]
+        since = ("quick", "--ref", ref, "--base", "main")
+        self.assertEqual(self.found(paths, *since, scope="since"), [])
+        self.repo.commit("feat: own again\n\nSpec: 070", name="own2.txt")
+        self.assertEqual(self.found(paths, *since, scope="since"), [PKG])
+        self.assertEqual(self.found(["own2.txt"], "quick", "--base", "main"), [PKG])
+
+    def test_a_trailer_of_a_merged_subbranch_is_the_branchs_own(self):
+        self.package()
+        self.branch("feature")
+        self.repo.commit("feat: own", name="own.txt")
+        self.branch("sub")
+        self.repo.commit("feat: sub\n\nSpec: 070", name="sub.txt")
+        git(self.repo.path, "switch", "-q", "feature")
+        self.merge("sub")
+        self.assertEqual(self.found(["sub.txt", "own.txt"], "quick", "--base", "main"), [PKG])
+
+    def test_since_on_a_branch_already_in_its_base_keeps_its_own_commits(self):
+        ref = git(self.repo.path, "rev-parse", "HEAD")
+        self.package()
+        self.repo.commit("feat: x\n\nSpec: 070", name="a.txt")
+        self.assertEqual(self.found(["a.txt"], "quick", "--ref", ref, "--base", "main", scope="since"), [PKG])
+
+    def test_a_commit_of_documents_alone_does_not_name_the_package_under_review(self):
+        base = git(self.repo.path, "rev-parse", "HEAD")
+        self.package("071-term", message="docs: term\n\nSpec: 071")
+        self.package()
+        self.repo.commit("feat: x\n\nSpec: 070", name="a.txt")
+        self.assertEqual(self.found(["a.txt", "specs/071-term/spec.md"], "quick", "--base", base), [PKG])
+
+    def test_a_number_two_packages_share_names_neither(self):
+        base = git(self.repo.path, "rev-parse", "HEAD")
+        self.package("002-a")
+        self.package("002-b")
+        self.repo.commit("feat: x\n\nSpec: 002", name="a.txt")
+        self.assertEqual(self.found(["a.txt"], "quick", "--base", base), [])
+        self.repo.commit("feat: y\n\nSpec: 002-b", name="b.txt")
+        self.assertEqual(self.found(["a.txt", "b.txt"], "quick", "--base", base), ["002-b"])
+
+    def test_absent_for_older_skill_text_and_in_final(self):
+        path = self.package()
+        self.assertEqual(self.found([path], "final"), "absent")
+        self.assertNotIn("spec_packages", self.repo.init_paths([path], "quick", "--code-review-contract"))
+        self.assertIsNone(self.repo.init("quick", "--hypothesis-contract")["spec_packages"])
+
+
+class WidenedHypothesesTest(WideningMixin, Base):
+    def test_spec_and_trigger_raise_the_ceiling_to_twelve(self):
+        p = self.wide_run(spec_hyps(14), checked=12)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        line = f"Гипотезы: лимит расширен до 12 (spec {PKG}; миграция: {MIG}) — проверено 12 из 14"
+        self.assertIn(line, p.stdout.splitlines())
+        self.assertIn(f"- **Гипотезы:** {line[len('Гипотезы: '):]}", self.repo.report())
+        self.refused(self.wide_run(spec_hyps(14), checked=13), "проверено 13 гипотез при лимите 12")
+
+    def test_a_trigger_only_the_session_judged_widens_too(self):
+        p = self.wide_run(spec_hyps(8), paths=NO_TRIGGER, escalation=f"{ESC_HEAD} branch. Причина: права доступа.")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"(spec {PKG}; права доступа) — проверено 8 из 8", p.stdout)
+
+    def test_without_one_of_the_three_conditions_the_ceiling_stays_six(self):
+        cases = {"no spec": dict(spec=False), "no trigger": dict(paths=NO_TRIGGER, cr_role=SKIP_NO_TRIGGER),
+                 "explicit prev": dict(extra=("--prev", str(V1)), cr_role=SKIP_PREV)}
+        for name, kw in cases.items():
+            with self.subTest(name):
+                p = self.wide_run(spec_hyps(7), extractor=False, **kw)
+                self.refused(p, "проверено 7 гипотез при лимите 6")
+                p = self.wide_run(spec_hyps(7), checked=6, extractor=False, **kw)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertNotIn("лимит расширен", p.stdout)
+
+    def test_adr_share_follows_the_widened_ceiling(self):
+        adrs = [hyp(f"H{i}", source=f"adr:ADR-{i:03}") for i in range(1, 8)]
+        self.assertEqual(self.wide_run(adrs, checked=6).returncode, 0)
+        self.refused(self.wide_run(adrs), "проверено 7 ADR-гипотез при доле 6")
+
+    def test_a_widened_run_needs_its_extractor(self):
+        self.refused(self.wide_run(spec_hyps(6), extractor=False), "запусти extractor")
+        p = self.wide_run(spec_hyps(2))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (self.repo.run_dir / "envelopes" / "extractor-1.json").unlink()
+        self.refused(self.repo.run("render"), "запусти extractor")
+
+    def test_a_late_extractor_inherits_no_verdict_of_the_readers_hypotheses(self):
+        old = spec_hyps(6)
+        self.refused(self.wide_run(old, extractor=False), "запусти extractor")
+        r = self.repo
+        roles = {"roles": [READER, CR_FAILED, EXTRACTOR, CHECKER], "dispositions": {}}
+        r.decisions(roles)
+        # Numbered like the reader's, they would take over verdicts nobody gave them.
+        r.envelope("extractor-1", {"hypotheses": [hyp("H1", source="fix-commit:abc", security=True)] + spec_hyps(5, 2)})
+        self.refused(r.run("render"), "id extractor начинаются с E")
+        new = [dict(h, id=f"E{i}") for i, h in enumerate(spec_hyps(7), 1)]
+        r.envelope("extractor-1", {"hypotheses": new})
+        self.refused(r.run("render"), "проверено 0 гипотез требований из 7")
+        r.envelope("checker-2", {"verdicts": clean(new)})
+        p = r.run("render")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("проверено 7 из 7", p.stdout)
+        self.assertNotIn("| H1:", r.report())
+
+    def test_a_test_root_only_the_extractor_named_counts(self):
+        h = hyp("E1", source="fix-commit:abc", recheck="x")
+        r = self.repo
+        self.wide_run([h])
+        r.envelope("reader-1", reader_env(test_roots=[]))
+        r.envelope("checker-1", {"verdicts": [{"id": "E1", "verdict": "CLEAN", "evidence": "tests/ATest.php:3"}]})
+        p = r.run("render")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("| 🟢 CLEAN |", r.report())
+
+    def test_older_skill_text_meets_neither_the_extractor_nor_the_floor(self):
+        p = self.wide_run(spec_hyps(8), checked=2, extractor=False, flags=())
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("лимит расширен", p.stdout)
+
+
+class RequirementFloorTest(WideningMixin, Base):
+    """Closes the debt of 2026-11-09: a ceiling alone let a run send no requirement hypothesis at all."""
+
+    def test_requirement_hypotheses_below_the_limit_are_checked(self):
+        fixes = [hyp(f"H{i}", source=f"prev-finding:{i}", recheck="x") for i in range(1, 8)]
+        adrs = [hyp(f"H{i}", source=f"adr:ADR-{i:03}") for i in range(8, 11)]
+        p = self.wide_run(fixes + adrs, checked=7, spec=False, paths=NO_TRIGGER, extractor=False, cr_role=SKIP_NO_TRIGGER)
+        self.refused(p, "проверено 0 гипотез требований из 3, которые помещаются в лимит 6")
+
+    def test_the_widened_ceiling_is_a_floor_too(self):
+        self.refused(self.wide_run(spec_hyps(14), checked=6), "проверено 6 гипотез требований из 12")
+
+    def test_adrs_over_their_share_are_not_owed(self):
+        adrs = [hyp(f"H{i}", source=f"adr:ADR-{i:03}") for i in range(1, 12)]
+        hyps = adrs[:3] + [hyp("H20")] + adrs[3:]
+        p = self.wide_run(hyps, checked=4, spec=False, paths=NO_TRIGGER, extractor=False, cr_role=SKIP_NO_TRIGGER)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_checker_that_never_answered_does_not_refuse_the_report(self):
+        p = self.wide_run(spec_hyps(4), checked=2, checker=LOST_CHECKER)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("**Непроверенные гипотезы:** E3, E4", self.repo.report())
+
+    def test_one_lost_checker_excuses_two_hypotheses_not_the_rest(self):
+        self.assertEqual(self.wide_run(spec_hyps(12), checked=10, checker=LOST_CHECKER).returncode, 0)
+        self.refused(self.wide_run(spec_hyps(12), checked=9, checker=LOST_CHECKER), "проверено 9 гипотез требований из 12")
+
+    def test_a_full_limit_without_adrs_renders_and_names_them(self):
+        # A refusal here could not be repaired: three more verdicts would break the ceiling.
+        adrs = [hyp(f"H{i}", source=f"adr:ADR-{i:03}") for i in range(11, 22)]
+        p = self.wide_run(spec_hyps(6) + adrs, checked=6, spec=False, paths=NO_TRIGGER, extractor=False,
+                          cr_role=SKIP_NO_TRIGGER)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("**Непроверенные гипотезы:** H11, H12", self.repo.report())
+
+    def test_deep_has_the_same_floor(self):
+        r = self.repo
+        r.init_paths(list(NO_TRIGGER), "deep", "--hypothesis-contract")
+        r.envelope("extractor-1", {"hypotheses": spec_hyps(3), "test_roots": ["tests"]})
+        r.envelope("checker-1", {"verdicts": clean(spec_hyps(1))})
+        r.decisions({"roles": deep_roles() + [CHECKER], "dispositions": {}})
+        self.refused(r.run("render"), "проверено 1 гипотез требований из 3")
+
+    def test_a_run_started_without_the_field_keeps_the_old_rule(self):
+        p = self.quick(hypotheses=spec_hyps(3), checker=clean(spec_hyps(1)))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+
+@unittest.skipUnless(old_python_available(), f"{OLD_PYTHON} ниже 3.13 не найден")
+class WidenedHypothesesOldPythonTest(WidenedHypothesesTest):
+    python = OLD_PYTHON
+
+
+@unittest.skipUnless(old_python_available(), f"{OLD_PYTHON} ниже 3.13 не найден")
+class SpecPackagesOldPythonTest(SpecPackagesTest):
+    python = OLD_PYTHON
+
+
 if __name__ == "__main__":
     unittest.main()

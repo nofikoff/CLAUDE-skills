@@ -1,7 +1,7 @@
 # review2 — hypotheses
 
-CANONICAL. Read by both skills: `/review2` (the reader extracts, Step 3) and `/review2-full deep`
-(the extractor). Final has no hypotheses. Why the review works from hypotheses at all:
+CANONICAL. Read by both skills: `/review2` (the reader extracts, or the extractor in a widened run,
+Step 3) and `/review2-full deep` (the extractor). Final has no hypotheses. Why the review works from hypotheses at all:
 [ADR-001](../../../docs/adr/adr-001-deep-review-hypotheses-over-category-finders.md). Verdict
 transitions are applied by `scripts/review_run.py render`, not by any agent — §Verdict transitions
 is their table; the rest of this file says what the agents must hand it.
@@ -11,7 +11,7 @@ A hypothesis is a **falsifiable scenario of violation tied to a runtime path**, 
 "check middleware security". The scenario names what has to happen for the defect to fire; that
 wording is what sends the checker into the framework code that decides it.
 
-## Extraction rules (reader in quick, extractor in deep)
+## Extraction rules (reader in quick, extractor in deep and in a widened quick run)
 
 Sources, in this order. Sources 3 and 4 skip a class of findings the digest lists as switched off
 (`common.md` §Project contract item 9), a requirement of a spec, a checklist or an ADR included; what the
@@ -30,7 +30,8 @@ digest names as an exception still counts.
    carried into your own `good` — the previous run's praise is exactly what failed to check the
    runtime. A «Гипотезы» note «закрыто решением автора» is not a claim of a fix: the author
    waived the test, nothing was fixed, and it yields no hypothesis.
-3. **Agreed requirements** — the branch's `specs/NNN-*/spec.md`: every security or privacy
+3. **Agreed requirements** — the branch's `specs/NNN-*/spec.md`, the packages `run.json` →
+   `spec_packages` names when it is not empty: every security or privacy
    requirement and every stated invariant (what MUST NOT happen, what data MUST NOT leave where);
    its `checklists/security.md`; the ADRs that govern the diff — `run.json` → `adr_seeds` in `rank`
    order, then the ones only the digest names, one hypothesis per ADR number: "diff не нарушает
@@ -59,7 +60,7 @@ A sixth source exists in quick and is **not the reader's**: the session turns ev
 built-in `/code-review` that matches no reader candidate into a hypothesis — `statement` = the
 item's `summary` and `failure_scenario`, `source: code-review:CR<n>`, `agreed: false`,
 `start_files: [<the item's file>]`, `security` by the same rule as below; ids continue after the
-reader's last `H` (SKILL.md Step 3, `report.md` §Run directory). It is a claim from an independent
+reader's last `H`, from `H1` when it returned none (SKILL.md Step 3, `report.md` §Run directory). It is a claim from an independent
 finder that nobody verified, which is why it goes to the neutral checker and not to a skeptic
 ([ADR-004](../../../docs/adr/adr-004-review-hypotheses-neutral-checker-both-modes.md),
 [ADR-031](../../../docs/adr/adr-031-quick-review-runs-code-review-as-second-finder.md)).
@@ -88,12 +89,21 @@ file matching a root, and every file under one, as a test.
 
 ### Limits
 
-Fix hypotheses (sources 1–2) are all checked. The rest: 6 in quick, 12 in deep,
-security first. ADR hypotheses take at most half of that — 3 in quick, 6 in deep — ahead of the
+Fix hypotheses (sources 1–2) are all checked. The rest: 6 in quick, 12 in deep and in a widened quick
+run (SKILL.md Step 2, [ADR-070](../../../docs/adr/adr-070-quick-review-widens-hypotheses-on-spec-and-escalation.md)),
+security first. ADR hypotheses take at most half of that ahead of the
 spec's invariants, seeds by `rank` before digest-only ADRs; a security mark reorders inside that
 half and never takes an ADR outside it. Without the ceiling a marked corpus crowds the spec out of
-every review; `render` refuses a report that checked more. Over the limit → still list them;
-`render` marks the ones nobody checked. `code-review:` hypotheses have a ceiling of their own,
+every review; `render` refuses a report that checked more.
+
+The number is a floor too: everything of sources 3–4 that fits is sent, ADRs within their half,
+however many fix hypotheses the run has. `render` refuses a report that checked fewer; each
+`checker` dispatch recorded with `returned: false` excuses two — a lost agent is a named gap, not a
+reason to lose the report. The floor counts the sum, not the ADR share: with the limit already full
+a missing ADR could not be added, so the coverage line names it instead. A run without `run.json` →
+`spec_packages` has no floor.
+
+Over the limit → still list them; `render` marks the ones nobody checked. `code-review:` hypotheses have a ceiling of their own,
 outside both: 10, security first, then in `CR<n>` order, two per checker like the rest. How many
 items the built-in returns is its `--max-findings`, a sticky choice the author makes in his own runs
 and `/review2` never passes, so the 10 is held here: `render` refuses a report that checked more and
@@ -106,9 +116,16 @@ ceiling.
 `render` refuses a report that checked more, and refuses a `contract:` hypothesis while the seam is
 inactive.
 
-## Extractor prompt (deep)
+## Extractor prompt (deep, widened quick)
 
-Placeholders filled, nothing else added:
+Placeholders filled, nothing else added. **Quick variant:** the reader builds the digest at the same
+time, so the two «Project digest» lines are replaced with these:
+`Project contract — build it yourself for your own use, per ~/.claude/skills/review2/references/common.md
+§Project contract; you do not load its CLAUDE.md, so Read the files that section names; repo root {repo root}.
+Do not return it. Classes of findings the author switched off: {item 9 of that section, or "none"}.
+Number your hypotheses E1, E2, …, not H1.`
+The prefix is not cosmetic: `render` matches a verdict to a hypothesis by id alone, and an extractor
+sent late would otherwise inherit the verdicts of the reader's `H1…`. It refuses any other id.
 
 ```
 You extract review hypotheses and return one envelope. You do not review the code.

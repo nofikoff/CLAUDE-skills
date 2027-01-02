@@ -154,6 +154,9 @@ The one file of the run the session writes by hand, once, after the last agent r
   without an explicit `prev` is refused even with no escalation (`…а prev не передан явно…`). A run
   whose `escalation_auto` is missing or `null` — older skill text, `init` without the path list —
   keeps the checks of the first sentence only.
+- **`extractor` record** (quick) — only in a widened run (`/review2` Step 2), and mandatory there:
+  `dispatched`, with its envelope in place. `render` decides from the run whether it was widened and
+  refuses it without one.
 - **`dispositions`** — every candidate id gets exactly one fate, and `below_threshold` is `render`'s to give:
   - `table` — a row of «Сводная таблица»;
   - `not_a_problem` — the skeptic refuted it (mandatory then), or a decision below covers it;
@@ -254,8 +257,10 @@ python3 ~/.claude/skills/review2/scripts/review_run.py render --report <the path
 
 - **Exit 0** → print its stdout verbatim and stop. That is the receipt, the only chat output of a
   non-empty review: the `Отчёт:` line with the gitignore note, the coverage line, the severity
-  counts, and the escalation, `Второй finder:`, `Шов:`, `Старые ошибки вне diff:` and `Чтение: inline`
-  lines when they fired, in that order. The escalation line says the second finder already ran when it did. `Шов:` names
+  counts, and the escalation, `Гипотезы:`, `Второй finder:`, `Шов:`, `Старые ошибки вне diff:` and
+  `Чтение: inline` lines when they fired, in that order. The escalation line says the second finder
+  already ran when it did. `Гипотезы:` is a widened run's: the ceiling, the spec package and the
+  triggers, how many requirement hypotheses were checked of how many. `Шов:` names
   the sibling, the ref checked with its sha and date, how the ref was chosen, and the counts of seam
   hypotheses, `[contract]` rows and sibling blocks — or `Шов: не проверен — <причина>`; a repo
   without the declaration, or a diff outside its surface, prints none. The gitignore note is the
@@ -264,5 +269,8 @@ python3 ~/.claude/skills/review2/scripts/review_run.py render --report <the path
   the run directory — and stop. No report file exists, and never hand-write one instead:
   `orchestrate-plan` stops on that line rather than fixing an empty table. A refusal that names
   something the session wrote itself (a missing fate, a role record) is corrected in
-  `decisions.json` and rendered again; one that names an agent's field goes back to that agent.
+  `decisions.json` and rendered again; one that names an agent's field goes back to that agent; and
+  `…отправь остальные checker…` (quick and deep) means the work is not finished: send checkers for the
+  unchecked hypotheses up to the limit, skeptics for any new BROKEN, and render again. A checker
+  silent twice is recorded with `returned: false`, which excuses the two hypotheses it held.
 - **Empty diff** → «Нет изменений для review» in chat; no `init`, no file.

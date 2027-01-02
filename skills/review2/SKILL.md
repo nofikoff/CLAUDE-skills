@@ -44,11 +44,12 @@ one file, not five.
    pre-flight, no `init`, no report file.**
 2. **After the gate:** `~/.claude/skills/review2/references/report.md` — where the
    report goes (the path `init` needs), and later `decisions.json` and `render`.
-   Then run `init` (`common.md` §Start the run) with `--code-review-contract`.
+   Then run `init` (`common.md` §Start the run) with `--code-review-contract --hypothesis-contract`.
 3. **Not here:** `~/.claude/skills/review2/references/checklists.md` — canonical
    items 5–8, read by the reading agent in Step 3.
-4. **Only if the reader returned hypotheses:** `~/.claude/skills/review2/references/hypotheses.md`
-   — the checker prompt of Step 5. The reader reads its extraction rules itself.
+4. **Only if the reader returned hypotheses, or before Step 3 when Step 2 widened the run:**
+   `~/.claude/skills/review2/references/hypotheses.md` — the checker prompt of Step 5 and, for a
+   widened run, the extractor prompt. The extracting agent reads its extraction rules itself.
 5. **Only if the run reaches the phase:** `~/.claude/skills/review2/references/verify.md` —
    the clarification phase (Step 4) and the adversarial verify pass (Step 5). An
    envelope with no questions, no surviving Critical/High and no hypotheses never
@@ -84,6 +85,15 @@ checks the reason against the run (`report.md` §`decisions.json`). A `prev`
 token marks a re-review round, which chases Critical/High; a second wide finder
 there only feeds the loop new Medium/Low. A previous report `init` found on its own
 does not count — the first round of `/orchestrate-plan` finds one too.
+
+**The run widens its hypotheses under three conditions at once**
+([ADR-070](../../docs/adr/adr-070-quick-review-widens-hypotheses-on-spec-and-escalation.md)):
+`init`'s summary has a non-empty `spec_packages`, either source above fired, and the
+arguments carry no `prev` token. Then the ceiling on requirement hypotheses is deep's
+12 instead of 6, and a separate extractor writes them (Step 3). Nothing is asked or
+announced: the receipt's `Гипотезы:` line says it happened and why. `render` derives the
+same verdict from the run, so a trigger only you judged must be in `escalation` — left out
+of it, the run is an ordinary one and more than 6 is refused.
 
 ## Step 3 — Reading pass (one reviewer agent)
 
@@ -226,6 +236,19 @@ A retyped envelope costs the session as much context as the reader's whole answe
 exit 2 means the answer does not parse — it goes back to the agent. Checkers and skeptics are saved
 the same way; only `code-review-1.json` is composed by the session.
 
+**Extractor — in the same message as the reader**, when Step 2 widened the run:
+
+```
+Agent(subagent_type="reviewer", model="sonnet", prompt=<the extractor prompt of hypotheses.md, its quick variant>)
+```
+
+The reader's prompt then carries, in place of its «Hypotheses» and «Contract seam» lines:
+`Hypotheses — a separate extractor writes them in this run: return "hypotheses": [], and still return test_roots.`
+Save its answer as `extractor-1.json`, like the reader's, and wait for both before Step 4; its
+hypotheses, numbered `E1…`, are the run's, and the second finder's stay `H1…`. No
+result or one that does not parse → re-dispatch once, then run its prompt yourself and save your
+own envelope: without one `render` refuses the run, because the fix hypotheses are in it too.
+
 **Second finder — in the same message as the reader**, when Step 2 says it runs:
 
 ```
@@ -295,13 +318,14 @@ re-grades it before Step 5 picks the survivors.
 Two waves, each spawned in ONE message (`verify.md` §Waiting on the skeptics):
 
 1. **Checkers and skeptics on findings.** One checker per ≤ 2 hypotheses on the
-   checker prompt of `hypotheses.md` — every fix hypothesis, plus at most 6 others,
-   security first, ADRs within their share, plus at most 10 `code-review:`
+   checker prompt of `hypotheses.md` — every fix hypothesis, plus 6 others (12 in a
+   widened run), security first, ADRs within their share, plus at most 10 `code-review:`
    hypotheses under their own ceiling, plus at most 4 `contract:` hypotheses
    (`hypotheses.md` §Limits); the rest stay unsent and `render` lists them as
-   unchecked. Count per source before dispatching — at most 3 `adr:`, even when
-   the 6 are not filled: the reader lists hypotheses over the limit too, and
-   `render` refuses the surplus only after its checkers are paid for.
+   unchecked. Count per source before dispatching — at most 3 `adr:` (6 widened), even
+   when the 6 are not filled: the agent lists hypotheses over the limit too, and
+   `render` refuses the surplus only after its checkers are paid for. The number is a
+   floor as well: fewer sent than fit is refused, however many fix hypotheses there are.
    A checker given a hypothesis with `sibling_files` also gets the
    sibling line of its prompt, filled from `run.json` → `contract`. In
    the same message, skeptics on the reader's surviving Critical/High (`verify.md`,
@@ -321,18 +345,20 @@ verification line says so rather than going missing.
 
 Write `.review2-run/decisions.json` per `report.md` §`decisions.json`: one record
 for `reader`, one for `code-review` (dispatched, skipped or failed — always, since
-`render` refuses an escalation without it), one for `checker` and one for `skeptic`
-when they ran, a fate for every candidate — the reader's and any replacement a
+`render` refuses an escalation without it), one for `extractor` in a widened run, one for
+`checker` and one for `skeptic` when they ran, a fate for every candidate — the reader's and any replacement a
 skeptic named — the `dedupe` entries of the merge, and the escalation and inline
 lines when they fired. Then run `render` and relay its
 output exactly as `report.md` §Render and the receipt says: the receipt on
 success, the refusal line on failure, nothing else of the report in chat.
 
-A refusal about the `code-review` record is fixed in this run, never relayed as the
-result: `…а эскалация сработала…` → dispatch `Skill("code-review", "high <target>")`
-now (Step 3's target), give its items their fates, record `dispatched`, and run
-`render` again; `…а prev не передан явно` → record the reason the run's facts
-support. Relayed instead, it stops `/orchestrate-plan` with `REVIEW_RENDER_FAILED`.
+A refusal about the `code-review` record, the extractor or unsent hypotheses (`report.md`
+§Render) is fixed in this run, never relayed as the result: `…а эскалация сработала…` → dispatch
+`Skill("code-review", "high <target>")` now (Step 3's target), give its items their fates,
+record `dispatched`, and run `render` again; `…а prev не передан явно` → record the reason
+the run's facts support; `…запусти extractor…` → dispatch it now, then checkers for its
+hypotheses from `E1` on: they replace the reader's, whose verdicts close none of them, while
+the second finder's keep their ids and verdicts. Relayed instead, it stops `/orchestrate-plan` with `REVIEW_RENDER_FAILED`.
 
 **Assembled, not re-checked.** This session does not re-open files, re-run
 `git diff` or Grep the repo to confirm what an envelope claims — not for a

@@ -109,8 +109,13 @@ Right after the gate passes, before any agent is dispatched, from the reviewed r
 python3 ~/.claude/skills/review2/scripts/review_run.py init --mode <quick|deep|final> \
   --scope <uncommitted|staged|branch|since> --base "$BASE" [--ref <ref>] [--prev <path>] \
   --report <report path per report.md §Where the report goes> --paths-from - \
-  [--code-review-contract]
+  [--code-review-contract] [--hypothesis-contract]
 ```
+
+Both flags are passed only when the skill's own SKILL.md says so, never because this file lists them:
+this file is read fresh while a long session may still hold an older SKILL.md, and a flag vouches for
+that text. `--hypothesis-contract` — quick and deep — turns on the widened ceiling and the floor of
+`hypotheses.md` §Limits.
 
 `/review2` (quick) always passes `--code-review-contract`; `/review2-full` never does. It tells
 `render` that this run's skill text knows the `code-review` role, so the role's guards apply
@@ -132,15 +137,20 @@ records HEAD, which `render` compares before writing (a moved HEAD refuses the r
 previous report before anything can overwrite it, and writes `.review2-run/run.json` with the fix
 seeds and the ADR seeds — ADRs whose `Affects` globs cover those paths
 (`~/.claude/skills/docs-for-agents/SKILL.md` §ADR contract). Its stdout is that file with the ADR
-seeds cut to id and rank. Two fields of it are read here, the rest by the agents from the file:
+seeds cut to id and rank. Three fields of it are read here, the rest by the agents from the file:
 
 - `source_files` — changed source files of the path list, every mode; the script holds the one
   definition of a source file (ADR-034). It is the count §Scale and the deep gates take.
 - `escalation_auto` — quick only: the escalation reasons a path decides, in receipt form
   (`больше 20 исходных файлов (37)`, `миграция: <path> (+2)`). `/review2` Step 2 takes them as
   given.
+- `spec_packages` — with `--hypothesis-contract`, quick and deep: the branch's packages under `specs/`
+  whose `spec.md` exists. The ones a `Spec: NNN` trailer names in the range's own commits that touch
+  more than `specs/` and `docs/`, a number two packages share naming neither; no such trailer, or only
+  retired packages → the ones the path list touches. What a merged base brought into a `since` range
+  counts in neither. Non-empty is one of the three conditions that widen a quick run (`/review2` Step 2).
 
-Both are `null` only without `--paths-from`. Non-zero exit → print its stderr and stop.
+All three are `null` only without `--paths-from`. Non-zero exit → print its stderr and stop.
 
 `init` also reads the repo's `**Contract sibling:**` line on its own — no flag — and writes
 `run.json` → `contract` (§Contract sibling).
@@ -262,7 +272,9 @@ thing it does, and the dispatching session runs no pre-flight at all — it only
 names the sources in the prompt and passes item 9, which the reader has no way to
 see (cost: `~/.claude/docs/subagent-routing.md` §Measurements). The reading agent returns the digest in its envelope, because the
 checkers and skeptics dispatched later need the same rules and nothing else in the
-session holds them.
+session holds them. A widened quick run has a second early recipient, the extractor: it
+builds its own and returns none, because waiting for the reader's would make two parallel passes
+sequential.
 
 Discover; do not assume. Nothing below names a framework:
 
@@ -370,8 +382,8 @@ coverage line instead of implying the gates were checked.
 
 - `~/.claude/skills/review2/references/hypotheses.md` — where hypotheses come from,
   their limits, the extractor and checker prompts. Read by the agent that extracts
-  them (quick's reader, deep's extractor) and by the dispatching session before the
-  checkers go out; final has none.
+  them (quick's reader, the extractor in deep and in a widened quick run) and by the
+  dispatching session before the checkers go out; final has none.
 - `~/.claude/skills/review2/references/verify.md` — the clarification phase and the
   adversarial verify pass, kept apart because most runs reach neither; the
   dispatching session reads it, the agents it spawns do not.

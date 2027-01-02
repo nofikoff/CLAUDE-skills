@@ -89,6 +89,14 @@ PRE_EXISTING_CAP = 3
 # Cut findings named per file in «Покрытие»; the .json record next to the report keeps them all.
 CUT_SHOWN = 5
 HYPOTHESIS_CAP = {"quick": 6, "deep": 12}
+# Quick on a branch with a spec package, on the escalation trigger and without an explicit prev (ADR-070).
+WIDENED_CAP = HYPOTHESIS_CAP["deep"]
+WIDENED_LINE = "Гипотезы:"
+EXTRACTOR_ID = "E"
+# One checker takes at most two hypotheses (hypotheses.md §Checker prompt), so a lost one excuses no more.
+CHECKER_LOAD = 2
+SPEC_PATH_RE = re.compile(r"^specs/(\d{3,}-[^/]+)/")
+SPEC_TRAILER_RE = re.compile(r"^Spec: (\d{3,})(-[\w-]+)?\s*$", re.M)
 DISPOSITIONS = ("table", "not_a_problem", "below_threshold", "eliminated_by_author", "hypothetical_future", "debate")
 FIX_SOURCES = ("prev-finding", "prev-claim", "fix-commit")
 VERDICTS = {"checker": ("BROKEN", "CLEAN", "INCONCLUSIVE"), "skeptic": ("CONFIRMED", "REFUTED", "UNVERIFIABLE")}
@@ -369,6 +377,43 @@ def trigger_counts(paths):
     return sources, reasons
 
 
+def own_commits(ref, base):
+    """(rev-list arguments of the scope's own commits, whether a merge brought the base into the range)."""
+    if not ref:
+        return (["HEAD", "--not", base] if base else None), False
+    # Work already inside its base — `since` on the integration branch itself — would leave nothing to read.
+    foreign = bool(base and git("rev-list", "--merges", "-1", f"{ref}..HEAD", check=False).stdout.strip()
+                   and git("rev-list", "-1", "HEAD", "--not", base, check=False).stdout.strip())
+    return ["HEAD", "--not", ref] + ([base] if foreign else []), foreign
+
+
+def spec_packages(paths, ref, base):
+    """The branch's spec packages: the ones its own commits name in a `Spec:` trailer, else the ones the scope touches.
+
+    A name counts only while its spec.md exists: a diff that retires a package has nothing left to check against.
+    """
+    named = []
+    own, foreign = own_commits(ref, base)
+    if own:
+        # A commit of documents alone may prepare another package; the code under review is what the trailer must name.
+        log = git("log", "--no-merges", "--full-history", "--format=%B", *own, "--", ".", ":(exclude)specs", ":(exclude)docs",
+                  check=False).stdout
+        for number, slug in SPEC_TRAILER_RE.findall(log):
+            same = [d.name for d in Path("specs").glob(f"{number}-*")]
+            # A number two packages share names neither (speckit-retire/scripts/gates.sh, G4).
+            named += [number + slug] if slug else same if len(same) == 1 else []
+    if foreign:
+        mine = set(git("log", "--no-merges", "--full-history", "--name-only", "--format=", *own, "--", "specs",
+                       check=False).stdout.splitlines())
+        paths = [p for p in paths if p in mine]
+    touched = [m.group(1) for m in map(SPEC_PATH_RE.match, paths) if m]
+    for names in (named, touched):
+        found = [n for n in dict.fromkeys(names) if (Path("specs") / n / "spec.md").is_file()]
+        if found:
+            return found
+    return []
+
+
 def init_summary(run):
     """What the session sees: seeds and drift by id only — the agents read the full form from the file."""
     brief = dict(run)
@@ -426,6 +471,9 @@ def cmd_init(a):
     }
     if a.mode == "quick":
         run["escalation_auto"] = reasons
+    if a.hypothesis_contract and a.mode != "final":
+        # Same reason as code_review_contract below: no field, no widening and no floor (ADR-070).
+        run["spec_packages"] = spec_packages(scope_paths(text), a.ref, a.base) if text is not None else None
     if contract is not None:
         run["contract"] = contract
     if a.code_review_contract:
@@ -519,15 +567,17 @@ class Run:
         return {}
 
     def hypotheses(self):
-        # Every reader shard extracts its own; reading only the first dropped the others' verdicts unseen.
-        primary = next((r for r in ("reader", "extractor") if self.by_role(r)), None)
+        # Every shard extracts its own; reading only the first dropped the others' verdicts unseen. The extractor comes
+        # first: a widened quick run has both, and the reader's list is then empty by contract (ADR-070).
+        primary = next((r for r in ("extractor", "reader") if self.by_role(r)), None)
         out = [h for _, env in (self.by_role(primary) if primary else []) for h in env.get("hypotheses", [])]
         for _, env in self.by_role(CR_ROLE):
             out += env.get("hypotheses", [])
         return out
 
     def test_roots(self):
-        return [r.rstrip("/") for r in self.primary().get("test_roots", []) if r.strip("/")]
+        envs = [env for role in ("reader", "extractor") for _, env in self.by_role(role)[:1]]
+        return list(dict.fromkeys(r.rstrip("/") for env in envs for r in env.get("test_roots", []) if r.strip("/")))
 
     def findings(self):
         """Candidates from reader, finders and skeptics, id-scoped by envelope: shards reuse local ids.
@@ -641,6 +691,17 @@ def check_run(run):
             if d.get("profile") != spec["profile"]:
                 errors.append(f"роль {name}: профиль {d.get('profile')!r}, а по roles.json {spec['profile']!r}")
     errors += code_review_guard(run, records)
+    if widened(run):
+        extracted = run.by_role("extractor")
+        if (records.get("extractor") or {}).get("status") != "dispatched" or not extracted:
+            errors.append(f"лимит гипотез расширен до {WIDENED_CAP} ({widened(run)}), а их список без envelope extractor — "
+                          f"запусти extractor и запиши dispatched")
+        # Verdicts are matched by id alone: an extractor sent late, after the reader's H1 was checked, must not inherit it.
+        alien = [str(h.get("id")) for _, env in extracted for h in env.get("hypotheses", [])
+                 if not str(h.get("id")).startswith(EXTRACTOR_ID)]
+        if alien:
+            errors.append(f"в quick id extractor начинаются с {EXTRACTOR_ID}, а пришли {', '.join(alien)} — "
+                          f"верни envelope агенту на перенумерацию")
     return errors, records
 
 
@@ -666,6 +727,36 @@ def escalation(run):
     if missing:
         line = (line[:-1] if line.endswith(".") else line) + "; " + "; ".join(missing) + "."
     return line, auto
+
+
+def widened(run):
+    """Why a quick run checks as many requirement hypotheses as deep does, or None when it does not (ADR-070)."""
+    specs = run.run.get("spec_packages")
+    if not specs or not trigger_counted(run) or (run.run.get("prev") or {}).get("explicit"):
+        return None
+    line, _ = escalation(run)
+    if not line:
+        return None
+    reasons = line.partition("Причина:")[2].strip().rstrip(".")
+    return f"spec {', '.join(specs)}" + (f"; {reasons}" if reasons else "")
+
+
+def hypothesis_cap(run):
+    return WIDENED_CAP if widened(run) else HYPOTHESIS_CAP.get(run.mode)
+
+
+def is_requirement(h):
+    """Under the general ceiling: fixes are all checked, the second finder's and the seam's have ceilings of their own."""
+    return not h["fix"] and not is_cr(h) and not h["contract"]
+
+
+def widened_line(run, hyps):
+    why = widened(run)
+    if not why:
+        return None
+    required = [h for h in hyps if is_requirement(h)]
+    checked = sum(1 for h in required if h["verdict"] != "UNCHECKED")
+    return f"{WIDENED_LINE} лимит расширен до {WIDENED_CAP} ({why}) — проверено {checked} из {len(required)}"
 
 
 def code_review_guard(run, records):
@@ -877,6 +968,16 @@ def is_cr(h):
     return h.get("source", "").startswith(CR_SOURCE)
 
 
+def is_adr(h):
+    return h.get("source", "").startswith("adr:")
+
+
+def excused(run):
+    """How many hypotheses lost checkers could hold: each is a named hole in the coverage, not a reason to lose the report."""
+    return CHECKER_LOAD * sum(1 for r in run.dec.get("roles", []) if r.get("role") == "checker"
+                              for d in r.get("dispatches", []) if d.get("returned") is False)
+
+
 def is_contract(h):
     return h.get("source", "").startswith(load_contract_module().CONTRACT_SOURCE)
 
@@ -1004,7 +1105,7 @@ def resolve_hypotheses(run, skeptic, paths):
     """Apply references/hypotheses.md §Verdict transitions. Returns (hypotheses, table rows, sibling blocks, errors)."""
     checker = run.verdicts("checker")
     roots = run.test_roots()
-    cap = HYPOTHESIS_CAP.get(run.mode)
+    cap = hypothesis_cap(run)
     seam = run.run.get("contract")
     rows, sibling, errors, out = [], [], [], []
     for h in run.hypotheses():
@@ -1109,15 +1210,21 @@ def resolve_hypotheses(run, skeptic, paths):
     if seam_cap is not None and len(seam_checked) > seam_cap:
         errors.append(f"проверено {len(seam_checked)} гипотез шва при лимите {seam_cap}")
     if cap is not None:
-        # The second finder's and the seam's hypotheses have ceilings of their own, checked above (references/hypotheses.md §Limits).
-        non_fix = [h for h in out if not h["fix"] and h["verdict"] != "UNCHECKED" and not is_cr(h) and not h["contract"]]
-        # techdebt: docs/techdebt/2026-11-09-review2-unchecked-requirement-hypotheses.md
+        required = [h for h in out if is_requirement(h)]
+        non_fix = [h for h in required if h["verdict"] != "UNCHECKED"]
         if len(non_fix) > cap:
             errors.append(f"проверено {len(non_fix)} гипотез при лимите {cap}")
         # references/hypotheses.md §Limits: a marked corpus must not crowd out the spec's invariants.
-        adr = [h for h in non_fix if h.get("source", "").startswith("adr:")]
+        adr = [h for h in non_fix if is_adr(h)]
         if len(adr) > cap // 2:
             errors.append(f"проверено {len(adr)} ADR-гипотез при доле {cap // 2}")
+        if isinstance(run.run.get("spec_packages"), list):
+            adrs = sum(1 for h in required if is_adr(h))
+            # The sum only: under a full limit an unmet ADR share could be refused but not repaired (ADR-070).
+            owed = min(cap, min(adrs, cap // 2) + len(required) - adrs)
+            if len(non_fix) + excused(run) < owed:
+                errors.append(f"проверено {len(non_fix)} гипотез требований из {owed}, которые помещаются в лимит {cap} — "
+                              f"отправь остальные checker; не ответившего дважды запиши с returned: false")
     return out, rows, sibling, errors
 
 
@@ -1553,6 +1660,9 @@ def coverage_lines(run, records, hyps, table, not_problem, sibling=(), cut=()):
     L.append("- **Непроверенные гипотезы:** " + (", ".join(unchecked) or "нет"))
     src = sorted({h.get("source", "").split(":")[0] for h in hyps}) or ["нет гипотез"]
     L.append("- **Источники гипотез:** " + ", ".join(src))
+    wide = widened_line(run, hyps)
+    if wide:
+        L.append(f"- **{WIDENED_LINE}** {wide[len(WIDENED_LINE):].strip()}")
     cr = code_review_line(run, records, hyps)
     if cr:
         floor = "; пол не применяется: встроенный скилл" if records[CR_ROLE].get("status") == "dispatched" else ""
@@ -1584,7 +1694,7 @@ def adr_coverage(runrec, hyps):
         return f"не выполнен — {runrec['adr_unavailable']}"
     if runrec.get("adr_unmarked") is None:
         return None
-    checked = sum(1 for h in hyps if h.get("source", "").startswith("adr:") and h.get("verdict") != "UNCHECKED")
+    checked = sum(1 for h in hyps if is_adr(h) and h.get("verdict") != "UNCHECKED")
     line = f"{len(runrec.get('adr_seeds', []))} совпало, {checked} проверено, {runrec['adr_unmarked']} без Affects"
     # A broken Affects line drops its ADR out of selection; without this count it vanishes silently.
     errors = runrec.get("adr_errors") or []
@@ -1668,6 +1778,9 @@ def cmd_render(a):
     esc = escalation_text(run, records)
     if esc:
         lines.append(esc)
+    wide = widened_line(run, hyps)
+    if wide:
+        lines.append(wide)
     cr = code_review_line(run, records, hyps)
     if cr:
         lines.append(cr)
@@ -1787,6 +1900,7 @@ def main(argv=None):
     i.add_argument("--prev")
     i.add_argument("--paths-from")
     i.add_argument("--code-review-contract", action="store_true")
+    i.add_argument("--hypothesis-contract", action="store_true")
     s = sub.add_parser("shard")
     s.add_argument("--role", required=True)
     s.add_argument("--files-from", required=True)

@@ -44,7 +44,8 @@ file and zero agents.
    further reads, no pre-flight, no `init`, no report file.**
 2. **After the gate:** `~/.claude/skills/review2/references/report.md` — the
    report path `init` needs, the finding fields every finder returns, and later
-   `decisions.json` and `render`. Then run `init` (`common.md` §Start the run).
+   `decisions.json` and `render`. Then run `init` (`common.md` §Start the run), in deep with
+   `--hypothesis-contract`.
 3. **After the gate:** `~/.claude/skills/review2/references/checklists.md` —
    canonical items 5–8. Deep's Agent 7 ← item 5, Agent 8 ← item 6, Agent 12 ←
    item 7 without 7c, Agent 2 ← 7c, Agent 10 ← item 8; final's Agent F7 ← the
@@ -140,9 +141,10 @@ Wave 1 launches the **extractor** and **12 finder agents**, each finder speciali
 The extractor turns the agreed requirements and the previous report's fixes into hypotheses —
 its prompt is in `hypotheses.md` §Extractor prompt, and its run data includes `run.json` →
 `contract`, the FE↔BE seam when `active` (`common.md` §Contract sibling). Wave 2 sends one checker
-per ≤ 2 of them on the checker prompt there: every fix hypothesis, plus at most 12 others, security
+per ≤ 2 of them on the checker prompt there: every fix hypothesis, plus 12 others, security
 first, ADRs within their share, plus at most 8 `contract:` hypotheses (`hypotheses.md` §Limits);
-the rest stay unsent and `render` lists them as unchecked. A checker given a hypothesis with
+the rest stay unsent and `render` lists them as unchecked. The 12 is a floor as well as a ceiling:
+fewer sent than fit is refused, and the refusal is repaired in the run (`report.md` §Render). A checker given a hypothesis with
 `sibling_files` also gets the sibling line of its prompt, filled from `run.json` → `contract`.
 A category finder reads a declaration and judges it; the checker is told to follow the runtime path into the framework, which is where the
 defects the finders all missed were decided (ADR-001, linked from `hypotheses.md`).
